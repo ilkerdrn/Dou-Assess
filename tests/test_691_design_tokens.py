@@ -5,6 +5,7 @@ STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 TOKENS = (STATIC / "tokens.css").read_text(encoding="utf-8")
 STYLES = (STATIC / "styles.css").read_text(encoding="utf-8")
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+BRIDGE = (STATIC / "tokens-bridge.css").read_text(encoding="utf-8")
 
 
 def _tokens() -> dict[str, str]:
@@ -45,9 +46,8 @@ def test_scale_tokens_are_complete_and_ordered():
 
 
 def test_legacy_variables_bridge_to_tokens_and_tokens_load_first():
-    assert INDEX.index("/tokens.css") < INDEX.index("/styles.css")
-    last_root = STYLES.rindex(":root{")
-    bridge = STYLES[last_root:]
+    assert INDEX.index("/tokens.css") < INDEX.index("/styles.css") < INDEX.index("/tokens-bridge.css")  # köprü en sonda
+    bridge = BRIDGE
     for legacy, token in (("--muted", "--ink-600"), ("--ok", "--success-700"), ("--line", "--gray-200"), ("--red", "--brand-600")):
         assert f"{legacy}:var({token})" in bridge
     # düşük kontrastlı --muted/--ok sabit renk tanımları geri gelmesin
