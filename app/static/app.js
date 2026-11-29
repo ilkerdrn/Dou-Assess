@@ -13,6 +13,7 @@ new MutationObserver(muts=>{muts.forEach(m=>m.addedNodes.forEach(n=>{if(n.nodeTy
 hydrateDeferredStyles(document.body);
 
 const pageMeta = {
+  reports:['Rapor Merkezi','Yetkinize uygun tüm Excel, Word ve PDF çıktıları amaca göre tek yerde.','Analiz'],
   mycourses:['Derslerim','Dersinizi seçin; sınav, soru, değerlendirme, analiz ve iyileştirme işlemlerini aynı bağlamda yönetin.','Çalışma Alanım'],
   coursestudents:['Ders Öğrencileri','Seçili dersin öğrenci kapsamını sade bir listede görüntüleyin.','Benim Çalışma Alanım'],
   courseanalytics:['Ders Analizi','Dersin dönem ve yıllar arası başarı, Öğrenim Çıktısı ve risk eğilimlerini inceleyin.','Analiz'],
@@ -233,6 +234,7 @@ function showPage(name){
   document.getElementById('mainContent')?.focus({preventScroll:true});
   const breadcrumb=document.getElementById('pageBreadcrumb');if(breadcrumb)breadcrumb.textContent=`DOU Assess / ${pageMeta[name][2]||pageMeta[name][0]}${pageMeta[name][2]&&pageMeta[name][2]!==pageMeta[name][0]?` / ${pageMeta[name][0]}`:''}`;
   if(name==='mycourses') prepareMyCourses();
+  if(name==='reports') prepareReports();
   if(name==='coursestudents') prepareCourseStudents();
   if(name==='courseanalytics') prepareCourseAnalytics();
   if(name==='programanalytics') prepareProgramAnalytics();
@@ -3528,3 +3530,48 @@ setTimeout(()=>{renderMobileQuickNav();syncMobileQuickNavActive();},0);
 
 function a11yScrollRegions(){document.querySelectorAll('.table-wrap,.table-scroll,.pilot-issue-list').forEach(el=>{if(!el.hasAttribute('tabindex'))el.setAttribute('tabindex','0');if(!el.hasAttribute('role'))el.setAttribute('role','region');if(!el.hasAttribute('aria-label'))el.setAttribute('aria-label','Tablo (kaydırılabilir)');});}
 new MutationObserver(()=>a11yScrollRegions()).observe(document.body,{childList:true,subtree:true});a11yScrollRegions();
+
+/* Rapor Merkezi: amaç -> kapsam -> indir */
+const REPORT_CATALOG=[
+  {group:'Sınav',title:'Sınav sonuçları (Excel)',desc:'Öğrenci × soru puanları, toplamlar, Öğrenim ve Program Çıktısı başarıları.',scope:'exam',url:id=>`/api/exams/${id}/results.xlsx`,file:'DOU-Assess-Sinav-Sonuclari.xlsx'},
+  {group:'Sınav',title:'Yoklama listesi (PDF)',desc:'İmza alanlı sınav yoklama listesi.',scope:'exam',url:id=>`/api/exams/${id}/attendance-sheet.pdf`,file:'DOU-Assess-Yoklama.pdf'},
+  {group:'Sınav',title:'Resmî sınav kağıdı (PDF)',desc:'Kitapçıklı, QR/OMR kodlu sınav kağıdı.',scope:'exam',url:id=>`/api/exams/${id}/paper.pdf`,file:'DOU-Assess-Sinav-Kagidi.pdf'},
+  {group:'Sınav',title:'Kapanış paketi (ZIP)',desc:'Sınavın kanıt ve kayıtlarını tek pakette toplar.',scope:'exam',url:id=>`/api/exams/${id}/closure-package.zip`,file:'DOU-Assess-Kapanis-Paketi.zip'},
+  {group:'Ders',title:'Not defteri (Excel)',desc:'Dersin tüm sınav ve ölçmelerinden öğrenci notları.',scope:'course',url:id=>`/api/courses/${id}/gradebook.xlsx`,file:'DOU-Assess-Not-Defteri.xlsx'},
+  {group:'Ders',title:'OBS not aktarım dosyası (Excel)',desc:'OBS\'ye aktarılacak notlar.',scope:'course',url:id=>`/api/courses/${id}/obs-grades.xlsx`,file:'DOU-Assess-OBS-Notlar.xlsx'},
+  {group:'Ders',title:'OBS sonuç dosyası (Excel)',desc:'Ders sonuçlarının OBS biçimi.',scope:'course',url:id=>`/api/courses/${id}/obs-results.xlsx`,file:'DOU-Assess-OBS-Sonuclar.xlsx'},
+  {group:'Ders',title:'Soru havuzu (Excel)',desc:'Dersin soruları; içe aktarma şablonuyla aynı sütunlar.',scope:'course',url:id=>`/api/question-bank/export.xlsx?course_id=${id}`,file:'DOU-Assess-Soru-Havuzu.xlsx'},
+  {group:'Ders',title:'Ders dosyası (Word)',desc:'Akreditasyon için ders dosyası: Öğrenim Çıktıları, sınavlar, başarı.',scope:'course',quality:true,url:id=>`/api/compliance/courses/${id}/course-file.docx`,file:'DOU-Assess-Ders-Dosyasi.docx'},
+  {group:'Program',title:'Program Çıktısı hesap formülü (Markdown)',desc:'Program çıktısı gerçekleşme hesabının açıklaması.',scope:'program',url:id=>`/api/programs/${id}/po-formula.md`,file:'DOU-Assess-Program-Cikti-Formulu.md'},
+  {group:'Program',title:'Öz değerlendirme raporu taslağı (Word)',desc:'Sistemdeki doğrulanmış verilerden otomatik taslak; kurul onayı gerekir.',scope:'program',year:true,quality:true,url:(id,y)=>`/api/quality360/programs/${id}/self-evaluation.docx${y?`?academic_year=${encodeURIComponent(y)}`:''}`,file:'DOU-Assess-Oz-Degerlendirme-Taslagi.docx'},
+  {group:'Program',title:'ÖDR taslağı (Word)',desc:'Öz değerlendirme raporu bölüm taslağı.',scope:'program',year:true,quality:true,url:(id,y)=>`/api/quality360/programs/${id}/odr.docx${y?`?academic_year=${encodeURIComponent(y)}`:''}`,file:'DOU-Assess-ODR.docx'},
+  {group:'Program',title:'MEDEK ÖDR taslağı (Word)',desc:'MEDEK biçiminde öz değerlendirme raporu taslağı.',scope:'program',year:true,quality:true,url:(id,y)=>`/api/quality360/programs/${id}/medek-odr.docx${y?`?academic_year=${encodeURIComponent(y)}`:''}`,file:'DOU-Assess-MEDEK-ODR.docx'},
+  {group:'Program',title:'Uyum matrisi (Word)',desc:'Ölçüt × kanıt uyum matrisi.',scope:'program',quality:true,url:id=>`/api/compliance/programs/${id}/matrix.docx`,file:'DOU-Assess-Uyum-Matrisi.docx'},
+  {group:'Program',title:'Kanıt odası (ZIP)',desc:'Program kanıtlarının paketi (denetçiye sunum).',scope:'program',quality:true,url:id=>`/api/compliance/programs/${id}/evidence-room.zip`,file:'DOU-Assess-Kanit-Odasi.zip'},
+  {group:'Kurum',title:'Kalite panosu (Excel)',desc:'Programlar arası kalite göstergeleri.',scope:'none',quality:true,url:()=>'/api/quality/dashboard.xlsx',file:'DOU-Assess-Kalite-Panosu.xlsx'},
+  {group:'Kurum',title:'Kurumsal öz değerlendirme taslağı (Word)',desc:'Kurum düzeyinde öz değerlendirme taslağı.',scope:'none',quality:true,url:()=>'/api/quality360/institutional/self-evaluation.docx',file:'DOU-Assess-Kurumsal-Oz-Degerlendirme.docx'},
+];
+function reportScopeValue(scope){return scope==='exam'?document.querySelector('#reportExam')?.value:scope==='course'?document.querySelector('#reportCourse')?.value:scope==='program'?document.querySelector('#reportProgram')?.value:'none';}
+function renderReportCatalog(){
+  const box=document.querySelector('#reportCatalog');if(!box)return;
+  const quality=canAccreditation();
+  const items=REPORT_CATALOG.map((r,i)=>({...r,i})).filter(r=>!r.quality||quality);
+  const groups=[...new Set(items.map(r=>r.group))];
+  box.innerHTML=groups.map(g=>`<div class="card"><div class="section-head"><div><span class="eyebrow">${esc(g.toUpperCase())}</span><h3>${esc(g)} raporları</h3></div></div><div class="report-list">${items.filter(r=>r.group===g).map(r=>{const need=r.scope==='none'?'':({exam:'Sınav',course:'Ders',program:'Program'})[r.scope];const ready=r.scope==='none'||!!reportScopeValue(r.scope);return `<article class="record report-item"><div><b>${esc(r.title)}</b><small>${esc(r.desc)}</small>${need?`<small class="muted">Kapsam: ${esc(need)} seçin</small>`:''}</div><button type="button" class="${ready?'primary':'ghost'} small" data-report="${r.i}" ${ready?'':'disabled'}>İndir</button></article>`}).join('')}</div></div>`).join('');
+}
+async function prepareReports(){
+  try{await refreshCore();}catch(e){toast(e.message,'error');}
+  const fill=(sel,rows,label)=>{const el=document.querySelector(sel);if(!el)return;const prev=el.value;el.innerHTML=`<option value="">${label}</option>`+rows.map(r=>`<option value="${r.id}">${esc(r.label)}</option>`).join('');if(prev&&rows.some(r=>String(r.id)===prev))el.value=prev;};
+  fill('#reportProgram',(state.programs||[]).map(p=>({id:p.id,label:`${p.code} · ${p.name}`})),'Program seçin');
+  fill('#reportCourse',(state.courses||[]).map(c=>({id:c.id,label:`${c.code} · ${c.name} (${c.academic_year} ${c.term})`})),'Ders seçin');
+  fill('#reportExam',(state.exams||[]).map(x=>({id:x.id,label:`${x.course_code||''} · ${x.title}`})),'Sınav seçin');
+  const y=document.querySelector('#reportYear');if(y&&!y.value)y.value=(typeof actionCenterYear==='function'?actionCenterYear():'')||'';
+  renderReportCatalog();
+}
+['#reportProgram','#reportCourse','#reportExam'].forEach(sel=>document.querySelector(sel)?.addEventListener('change',renderReportCatalog));
+document.querySelector('#reportCatalog')?.addEventListener('click',async ev=>{
+  const b=ev.target.closest('[data-report]');if(!b)return;
+  const r=REPORT_CATALOG[Number(b.dataset.report)];const id=reportScopeValue(r.scope);
+  if(r.scope!=='none'&&!id)return toast('Önce kapsamı seçin.','error');
+  try{await downloadApi(r.url(id,document.querySelector('#reportYear')?.value.trim()),r.file);toast(`${r.title} indirildi.`);}catch(e){toast(e.message,'error');}
+});
