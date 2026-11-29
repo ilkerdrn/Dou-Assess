@@ -55,6 +55,7 @@ from .services.accreditation import freeze_representatives, freeze_period_repres
 from .services.quality import quality_dashboard as build_quality_dashboard, course_quality_drilldown, course_lineage_analytics
 from .services.integrity import scan_evidence_integrity
 from .services import obs_proliz
+from .services import obs_proliz_sync
 from .services.obs_proliz_sync import ObsLoginError, teacher_login_and_sync
 from .quality360_api import router as quality360_router
 from .compliance_api import router as compliance_router
@@ -814,6 +815,35 @@ def obs_sync_status(db: Session = Depends(get_db)):
             last = run; break
     return {"enabled": bool(settings.obs_proliz_enabled), "last_sync_at": last.created_at.isoformat() if last and last.created_at else None,
             "summary": ({k: v for k, v in (last.summary or {}).items() if k in ("courses", "students", "enrollments", "donem_id")} if last else None)}
+
+
+class ObsReconcileRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    donem_id: str | None = None
+
+
+@app.post("/api/integrations/obs/reconcile")
+def obs_reconcile(payload: ObsReconcileRequest, db: Session = Depends(get_db)):
+    """Uzlaştırma raporu: kendi Proliz ders/öğrenci listenizle DOU Assess kayıtlarını karşılaştırır. Şifre gerekmez, hiçbir kayıt yazılmaz.
+    Yalnız kendi sicilinizi (e-postası oturumla eşleşen) ya da yönetici olarak herhangi bir sicili sorgulayabilirsiniz."""
+    if not settings.obs_proliz_enabled:
+        raise HTTPException(503, "OBS_PROLIZ_ENABLED=false; Proliz entegrasyonu kapalı")
+    me = str(current_user().get("email") or "").lower()
+    if not me: raise HTTPException(401, "Oturum bulunamadı")
+    try:
+        profile = obs_proliz_sync.resolve_teacher_by_sicil(payload.username.strip())
+        if profile.eposta.strip().lower() != me and not has_role("admin"):
+            raise HTTPException(403, "Bu sicil oturum açmış kullanıcıya ait değil")
+        donem = payload.donem_id or obs_proliz_sync.pick_latest_donem_id(obs_proliz.fetch_akademik_donem())
+        if not donem: raise HTTPException(502, "Proliz'de akademik dönem bulunamadı")
+        report = obs_proliz_sync.reconcile_teacher_courses(db, profile, donem)
+    except ObsLoginError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except obs_proliz.ProlizError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    run = m.IntegrationSyncRun(provider="obs-proliz", filename=f"teacher-reconcile-{payload.username.strip()}", mode="reconcile", source_sha256="n/a", status="success", summary={**report["totals"], "user_email": me})
+    db.add(run); db.flush(); audit(db, "obs_reconcile", "integration_sync_run", run.id, report["totals"]); _commit(db)
+    return report
 
 
 @app.post("/api/integrations/obs/resync")

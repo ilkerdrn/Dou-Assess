@@ -515,10 +515,22 @@ document.getElementById('loadCourseStudents')?.addEventListener('click',loadCour
 function courseWorkspaceMeta(course){const p=state.programs.find(x=>x.id===course.program_id);return `${p?`${p.code} · `:''}${course.academic_year||''} ${course.term||''}`.trim();}
 async function loadObsSyncInfo(){
   const info=document.getElementById('obsSyncInfo'),btn=document.getElementById('obsResyncBtn');if(!info||!btn)return;
-  try{const s=await api('GET','/api/auth/obs-sync-status');btn.classList.toggle('hidden',!s.enabled);
+  try{const s=await api('GET','/api/auth/obs-sync-status');btn.classList.toggle('hidden',!s.enabled);document.getElementById('obsReconcileBtn')?.classList.toggle('hidden',!s.enabled);
     info.textContent=s.last_sync_at?`Son OBS senkronu: ${new Date(s.last_sync_at).toLocaleString('tr-TR')}${s.summary?` · ${s.summary.courses||0} yeni ders, ${s.summary.students||0} yeni öğrenci`:''}`:(s.enabled?'Henüz OBS senkronu yok; "OBS\'den getir" ile dersleri çekin.':'OBS bağlandığında ders atamaları otomatik güncellenir.');
   }catch{}
 }
+
+document.getElementById('obsReconcileBtn')?.addEventListener('click',async()=>{
+  const d=await workflowForm({eyebrow:'OBS',title:'OBS ile karşılaştır',description:"Proliz'deki ders ve öğrenci listenizi DOU Assess kayıtlarıyla karşılaştırır. Hiçbir kayıt değişmez; şifre gerekmez.",submitLabel:'Karşılaştır',fields:[{name:'u',label:'Sicil no',required:true}]});if(!d)return;
+  try{
+    const r=await api('POST','/api/integrations/obs/reconcile',{username:d.u});
+    let dlg=document.querySelector('#obsReconcileDialog');if(dlg)dlg.remove();
+    dlg=document.createElement('dialog');dlg.id='obsReconcileDialog';dlg.className='version-dialog';
+    const t=r.totals;
+    dlg.innerHTML=`<h3>OBS uzlaştırma raporu</h3><p class="muted">${esc(r.period.academic_year)} ${esc(r.period.term)} · ${t.in_sync?'<b>Kayıtlar uyumlu.</b>':'<b>Fark var.</b>'}</p><div class="role-kpi-grid"><article><span>Proliz dersi</span><b>${t.remote_courses}</b></article><article><span>Bizde olmayan ders</span><b>${t.courses_missing_local}</b></article><article><span>Eksik kayıt</span><b>${t.enrollments_missing_local}</b></article><article><span>Fazla kayıt</span><b>${t.enrollments_extra_local}</b></article></div>${r.courses.map(c=>`<article class="record"><b>${esc(c.code)} · ${esc(c.name)}</b><small>${c.status==='in_sync'?'Uyumlu':c.status==='missing_local'?'Bizde kayıtlı değil — "OBS\'den getir" ile çekin':'Fark var'} · Proliz ${c.remote_students} öğrenci${c.local_students!=null?` · DOU Assess ${c.local_students}`:''}</small>${c.missing_local.length?`<small>Bizde eksik: ${c.missing_local.slice(0,30).map(esc).join(', ')}${c.missing_local.length>30?' …':''}</small>`:''}${c.extra_local.length?`<small>Proliz listesinde olmayan: ${c.extra_local.slice(0,30).map(esc).join(', ')}${c.extra_local.length>30?' …':''}</small>`:''}</article>`).join('')||'<p class="muted">Proliz’de bu dönem için dersiniz bulunamadı.</p>'}<div class="row"><button type="button" class="ghost" id="obsReconcileClose">Kapat</button></div>`;
+    document.body.appendChild(dlg);dlg.showModal();dlg.querySelector('#obsReconcileClose').addEventListener('click',()=>dlg.close());dlg.addEventListener('close',()=>dlg.remove());
+  }catch(e){toast(e.message,'error');}
+});
 document.getElementById('obsResyncBtn')?.addEventListener('click',async()=>{
   const d=await workflowForm({eyebrow:'OBS',title:"OBS'den getir",description:'Derslerinizi ve öğrenci listelerinizi OBS\'den yeniden çeker. Şifreniz saklanmaz.',submitLabel:'Getir',fields:[{name:'u',label:'Sicil no',required:true},{name:'p',label:'OBS şifresi',type:'password',required:true}]});if(!d)return;
   try{const r=await api('POST','/api/integrations/obs/resync',{username:d.u,password:d.p});toast(`OBS senkronu tamam: ${r.sync.courses||0} yeni ders, ${r.sync.students||0} yeni öğrenci.`);await prepareMyCourses();}catch(e){toast(e.message,'error');}
