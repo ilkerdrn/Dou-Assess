@@ -26,12 +26,13 @@ from .config import settings
 from .release import APP_VERSION, EXPECTED_SCHEMA_REVISION, build_metadata
 # Historical release-contract tests search source text; runtime truth remains RELEASE.env.
 # APP_VERSION = "6.70-production-hardening"
-# EXPECTED_SCHEMA_REVISION = "0048_question_bank_versions"
+# EXPECTED_SCHEMA_REVISION = "0049_response_second_scores"
 # EXPECTED_SCHEMA_REVISION = "0042_performance_production_hardening"
 # EXPECTED_SCHEMA_REVISION = "0039_evidence_integrity_security"
 from .db import engine, get_db, SessionLocal
 from . import models as m
 from .schemas import (
+    SecondGradeResolve,
     OutcomeMappingBulk,
     ObsLoginRequest, AddBankQuestionRequest, AddBankQuestionsBatchRequest, QuestionReorderRequest, NormalizeQuestionPointsRequest, BulkEnrollRequest, CourseCreate, CourseUpdate, ExamCreate, ExamDuplicateRequest, ExamStatusUpdate, ExamUpdate, ImprovementCreate,
     LearningOutcomeCreate, LearningOutcomeUpdate, OutcomeMappingCreate, ProgramCreate, ProgramUpdate,
@@ -3855,6 +3856,119 @@ def _grid_question(db: Session, exam_id: int, question_id: int) -> tuple[m.Exam,
     if q.question_type != "classic" or not ((q.rubric or {}).get("criteria") or []):
         raise HTTPException(409, "Hızlı giriş yalnız rubrikli klasik sorular içindir")
     return exam, q
+
+
+def _rubric_criteria(q: "m.Question") -> dict:
+    return {str(c.get("id")): (c.get("label"), float(c.get("max_points") or 0)) for c in q.rubric["criteria"]}
+
+
+def _validate_rubric_scores(criteria: dict, raw: dict, who: str) -> dict:
+    scores = {}
+    for cid, (label, mx) in criteria.items():
+        v = raw.get(cid)
+        if v is None: raise HTTPException(422, f"{who}: '{label}' puanı eksik")
+        if v < 0 or v > mx: raise HTTPException(422, f"{who}: '{label}' 0-{mx:g} arasında olmalı")
+        scores[cid] = round(float(v), 4)
+    return scores
+
+
+@app.get("/api/exams/{exam_id}/questions/{question_id}/second-grid")
+def second_grade_grid(exam_id: int, question_id: int, db: Session = Depends(get_db)):
+    """İkinci puanlayıcı için: birinci puanlayıcının puanı GÖSTERİLMEZ (bağımsız puanlama). Kendi puanladığı cevaplar listelenmez."""
+    require_exam_access(db, exam_id, write=True)
+    exam, q = _grid_question(db, exam_id, question_id)
+    me = current_user().get("email") or "system"
+    rows = db.execute(select(m.Response, m.Student.student_no, m.Student.full_name).join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id)
+                      .join(m.Student, m.Student.id == m.ExamStudent.student_id).where(m.ExamStudent.exam_id == exam_id, m.Response.question_id == q.id,
+                      m.Response.graded_at.is_not(None)).order_by(m.Student.student_no)).all()
+    mine = {x.response_id: x for x in db.scalars(select(m.ResponseSecondScore).where(m.ResponseSecondScore.grader_email == me, m.ResponseSecondScore.response_id.in_([r.id for r, _, _ in rows] or [-1]))).all()}
+    return {"question": {"id": q.id, "order_no": q.order_no, "text": q.text, "points": q.points,
+                         "criteria": [{"id": k, "label": v[0], "max_points": v[1]} for k, v in _rubric_criteria(q).items()]},
+            "editable": exam.status == "grading" and not exam.grade_locked_at, "grader": me,
+            "rows": [{"student_id": None, "response_id": r.id, "student_no": no, "answer_text": r.answer_text or "", "entered": r.id in mine,
+                      "rubric_scores": mine[r.id].rubric_scores if r.id in mine else {}} for r, no, _ in rows if (r.graded_by or "") != me]}
+
+
+class SecondScoreRow(BaseModel):
+    response_id: int
+    rubric_scores: dict[str, float]
+
+
+class SecondScoreSave(BaseModel):
+    rows: list[SecondScoreRow] = Field(min_length=1, max_length=2000)
+
+
+@app.post("/api/exams/{exam_id}/questions/{question_id}/second-scores")
+def second_scores_save(exam_id: int, question_id: int, data: SecondScoreSave, db: Session = Depends(get_db)):
+    require_exam_access(db, exam_id, write=True)
+    exam, q = _grid_question(db, exam_id, question_id)
+    if exam.status != "grading": raise HTTPException(409, "İkinci puanlama yalnızca değerlendirme (grading) durumunda yapılabilir")
+    if exam.grade_locked_at: raise HTTPException(409, "Puanlar kilitli")
+    me = current_user().get("email") or "system"; criteria = _rubric_criteria(q)
+    resp = {r.id: r for r in db.scalars(select(m.Response).join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id)
+            .where(m.ExamStudent.exam_id == exam_id, m.Response.question_id == q.id, m.Response.id.in_([x.response_id for x in data.rows]))).all()}
+    prepared = []
+    for row in data.rows:
+        r = resp.get(row.response_id)
+        if not r: raise HTTPException(422, f"Cevap {row.response_id} bu sorunun cevabı değil")
+        if r.graded_at is None: raise HTTPException(422, f"Cevap {row.response_id} henüz birinci puanlayıcı tarafından puanlanmadı")
+        if (r.graded_by or "") == me: raise HTTPException(422, "Kendi puanladığınız cevabı ikinci kez puanlayamazsınız")
+        prepared.append((r, _validate_rubric_scores(criteria, row.rubric_scores, f"Cevap {row.response_id}")))
+    existing = {x.response_id: x for x in db.scalars(select(m.ResponseSecondScore).where(m.ResponseSecondScore.grader_email == me, m.ResponseSecondScore.response_id.in_([r.id for r, _ in prepared]))).all()}
+    for r, scores in prepared:
+        total = round(sum(scores.values()), 4); x = existing.get(r.id)
+        if x: x.rubric_scores, x.awarded_points = scores, total
+        else: db.add(m.ResponseSecondScore(response_id=r.id, grader_email=me, rubric_scores=scores, awarded_points=total))
+    audit(db, "second_score", "question", q.id, {"exam_id": exam_id, "rows": len(prepared)}); _commit(db)
+    return {"saved": len(prepared)}
+
+
+def _pearson_pair(xs: list[float], ys: list[float]) -> float | None:
+    n = len(xs)
+    if n < 3: return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    sx = sum((x - mx) ** 2 for x in xs); sy = sum((y - my) ** 2 for y in ys)
+    if sx == 0 or sy == 0: return None
+    return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy) ** 0.5, 3)
+
+
+@app.get("/api/exams/{exam_id}/questions/{question_id}/grader-agreement")
+def grader_agreement(exam_id: int, question_id: int, tolerance: float = 0.1, db: Session = Depends(get_db)):
+    """İki puanlayıcı uyumu: tolerans = soru puanının oranı (varsayılan %10). Uyuşmazlık kuyruğu farkı en büyükten sıralar."""
+    require_exam_access(db, exam_id, write=False)
+    exam, q = _grid_question(db, exam_id, question_id)
+    tol = min(max(float(tolerance), 0.0), 1.0) * float(q.points)
+    rows = db.execute(select(m.ResponseSecondScore, m.Response, m.Student.student_no, m.Student.id).join(m.Response, m.Response.id == m.ResponseSecondScore.response_id)
+                      .join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id).join(m.Student, m.Student.id == m.ExamStudent.student_id)
+                      .where(m.ExamStudent.exam_id == exam_id, m.Response.question_id == q.id).order_by(m.Student.student_no)).all()
+    pairs = [{"response_id": r.id, "student_id": sid, "student_no": no, "first_grader": r.graded_by, "first": float(r.awarded_points or 0), "second_grader": s2.grader_email,
+              "second": float(s2.awarded_points), "diff": round(abs(float(r.awarded_points or 0) - float(s2.awarded_points)), 4),
+              "criteria_diff": {cid: round(abs(float((r.rubric_scores or {}).get(cid, 0)) - float(s2.rubric_scores.get(cid, 0))), 4) for cid in s2.rubric_scores}} for s2, r, no, sid in rows]
+    n = len(pairs)
+    within = sum(1 for x in pairs if x["diff"] <= tol)
+    return {"question_id": q.id, "points": float(q.points), "tolerance_points": round(tol, 4), "pairs": n,
+            "agreement_percent": round(within / n * 100, 1) if n else None,
+            "mean_abs_diff": round(sum(x["diff"] for x in pairs) / n, 3) if n else None,
+            "correlation": _pearson_pair([x["first"] for x in pairs], [x["second"] for x in pairs]),
+            "disagreements": sorted([x for x in pairs if x["diff"] > tol], key=lambda x: -x["diff"])}
+
+
+@app.post("/api/exams/{exam_id}/questions/{question_id}/second-scores/resolve")
+def resolve_grader_disagreement(exam_id: int, question_id: int, data: SecondGradeResolve, db: Session = Depends(get_db)):
+    """Uyuşmazlığı çözen nihai puan (hakem). Asıl cevap puanı güncellenir, önceki puan puan geçmişine 'adjudication' olarak yazılır."""
+    require_exam_access(db, exam_id, write=True)
+    exam, q = _grid_question(db, exam_id, question_id)
+    if exam.status != "grading": raise HTTPException(409, "Uyuşmazlık çözümü yalnızca değerlendirme (grading) durumunda yapılabilir")
+    if exam.grade_locked_at: raise HTTPException(409, "Puanlar kilitli")
+    es = db.scalar(select(m.ExamStudent).where(m.ExamStudent.exam_id == exam_id, m.ExamStudent.student_id == data.student_id))
+    r = db.scalar(select(m.Response).where(m.Response.exam_student_id == es.id, m.Response.question_id == q.id)) if es else None
+    if not r: raise HTTPException(404, "Cevap bulunamadı")
+    scores = _validate_rubric_scores(_rubric_criteria(q), data.rubric_scores, "Nihai puan")
+    old, old_rub = r.awarded_points, dict(r.rubric_scores or {}); actor = current_user().get("email") or "system"
+    r.rubric_scores = scores; r.awarded_points = round(sum(scores.values()), 4); r.graded_by = actor; r.graded_at = datetime.now(timezone.utc); r.revision_no = int(r.revision_no or 1) + 1
+    _log_grade_revision(db, r, old, old_rub, "adjudication", actor)
+    audit(db, "grade_adjudication", "response", r.id, {"exam_id": exam_id, "note": data.note[:500]}); _commit(db)
+    return {"response_id": r.id, "awarded_points": r.awarded_points}
 
 
 @app.get("/api/exams/{exam_id}/questions/{question_id}/grid")
