@@ -2213,3 +2213,6 @@ dialog.version-dialog::backdrop{background:rgba(16,24,40,.42)}
 .report-list{display:grid;gap:8px}
 .report-item{display:flex;justify-content:space-between;gap:14px;align-items:center}
 .report-item small{display:block;margin-top:2px}
+
+/* === Tasarım tokenı köprüsü (tokens.css): eski değişken adları tek kaynağa bağlanır. Dosyanın SONUNDA kalmalı. === */
+:root{--muted:var(--ink-600);--ink-soft:var(--ink-600);--ok:var(--success-700);--line:var(--gray-200);--bg:var(--gray-100);--red:var(--brand-600);--red2:var(--brand-700);--card:var(--gray-0)}
