@@ -685,6 +685,18 @@ class QuestionBankVersion(Base):
     source: Mapped[str] = mapped_column(String(32), default="edit", nullable=False)
 
 
+class ResponseSecondScore(Base):
+    """İkinci puanlayıcının (birinciden bağımsız) rubrik puanı; asıl puanı değiştirmez, uyum ve uyuşmazlık analizi içindir."""
+    __tablename__ = "response_second_scores"
+    __table_args__ = (UniqueConstraint("response_id", "grader_email", name="uq_response_second_grader"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    response_id: Mapped[int] = mapped_column(ForeignKey("responses.id", ondelete="CASCADE"), nullable=False, index=True)
+    grader_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    rubric_scores: Mapped[dict] = mapped_column(JSON, nullable=False)
+    awarded_points: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class AssessmentBlueprint(Base):
     __tablename__ = "assessment_blueprints"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

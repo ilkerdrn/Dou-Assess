@@ -1688,6 +1688,42 @@ async function loadGradeCompleteness(){
 document.getElementById('gradeStudent')?.addEventListener('change',loadGradeCompleteness);
 
 
+
+function fillSecondGraderQuestions(){const sel=document.querySelector('#secondGraderQuestion');if(!sel)return;const prev=sel.value;sel.innerHTML=gradeClassicQuestions().map(q=>`<option value="${q.id}">Soru ${q.order_no} (${q.points} puan)</option>`).join('');if(prev)sel.value=prev;}
+document.getElementById('secondGraderCard')?.addEventListener('toggle',e=>{if(e.target.open)fillSecondGraderQuestions()});
+function secondGraderCtx(){return {id:Number(document.getElementById('gradeExam').value),qid:Number(document.querySelector('#secondGraderQuestion').value),box:document.querySelector('#secondGraderBox')};}
+document.getElementById('secondGraderLoad')?.addEventListener('click',async()=>{
+  const {id,qid,box}=secondGraderCtx();if(!id||!qid){box.innerHTML='<p class="muted">Önce sınav ve klasik soru seçin.</p>';return}
+  try{
+    const g=await api('GET',`/api/exams/${id}/questions/${qid}/second-grid`);state.secondGrid=g;
+    if(!g.rows.length){box.innerHTML='<p class="muted">İkinci puanlanacak cevap yok (kendi puanladığınız cevaplar listelenmez; önce birinci puanlayıcı puanlamalı).</p>';return}
+    box.innerHTML=`<p class="muted">Puanlayıcı: ${esc(g.grader)} · ${g.rows.length} cevap · birinci puanlayıcının puanı gizli</p><table class="premium-table"><thead><tr><th>Öğrenci</th><th>Cevap</th>${g.question.criteria.map(c=>`<th>${esc(c.label)} (0–${c.max_points})</th>`).join('')}</tr></thead><tbody>${g.rows.map(r=>`<tr data-resp="${r.response_id}"><td>${esc(r.student_no)}</td><td>${esc((r.answer_text||'(taranmış cevap)').slice(0,120))}</td>${g.question.criteria.map(c=>`<td><input type="number" min="0" max="${c.max_points}" step="0.5" data-crit="${esc(c.id)}" value="${r.rubric_scores[c.id]??''}" ${g.editable?'':'disabled'}></td>`).join('')}</tr>`).join('')}</tbody></table>${g.editable?'<div class="row"><button id="secondGraderSave" class="primary" type="button">İkinci puanları kaydet</button></div>':'<p class="muted">Sınav değerlendirme durumunda değil ya da puanlar kilitli.</p>'}`;
+  }catch(e){box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
+});
+document.getElementById('secondGraderBox')?.addEventListener('click',async ev=>{
+  const {id,qid}=secondGraderCtx();
+  if(ev.target.id==='secondGraderSave'){
+    const rows=[];let bad=false;document.querySelectorAll('#secondGraderBox tr[data-resp]').forEach(tr=>{const sc={};let any=false,full=true;tr.querySelectorAll('[data-crit]').forEach(i=>{if(i.value==='')full=false;else{any=true;sc[i.dataset.crit]=Number(i.value)}});if(any&&!full)bad=true;if(any&&full)rows.push({response_id:Number(tr.dataset.resp),rubric_scores:sc});});
+    if(bad)return toast('Doldurduğunuz satırlarda tüm kriterler için puan girin.','error');if(!rows.length)return toast('Kaydedilecek puan yok.','error');
+    try{const r=await api('POST',`/api/exams/${id}/questions/${qid}/second-scores`,{rows});toast(`${r.saved} cevap için ikinci puan kaydedildi.`);}catch(e){toast(e.message,'error');}
+  }
+  const rs=ev.target.closest('[data-resolve]');
+  if(rs){
+    const art=rs.closest('.record'),sc={};let miss=false;art.querySelectorAll('[data-rcrit]').forEach(i=>{if(i.value==='')miss=true;else sc[i.dataset.rcrit]=Number(i.value)});
+    if(miss)return toast('Hakem puanında tüm kriterleri girin.','error');if(!confirm('Nihai puan asıl puanın yerine geçecek. Onaylıyor musunuz?'))return;
+    try{await api('POST',`/api/exams/${id}/questions/${qid}/second-scores/resolve`,{student_id:Number(rs.dataset.resolve),rubric_scores:sc,note:'Uyuşmazlık kuyruğundan'});toast('Hakem puanı kaydedildi.');document.getElementById('secondGraderAgreement').click();}catch(e){toast(e.message,'error');}
+  }
+});
+document.getElementById('secondGraderAgreement')?.addEventListener('click',async()=>{
+  const {id,qid,box}=secondGraderCtx();if(!id||!qid){box.innerHTML='<p class="muted">Önce sınav ve klasik soru seçin.</p>';return}
+  try{
+    const [a,g]=await Promise.all([api('GET',`/api/exams/${id}/questions/${qid}/grader-agreement?tolerance=${document.querySelector('#secondGraderTolerance').value}`),api('GET',`/api/exams/${id}/questions/${qid}/second-grid`).catch(()=>null)]);
+    const crit=(state.currentGradeExam?.questions||[]).find(q=>q.id===qid)?.rubric?.criteria||[];
+    if(!a.pairs){box.innerHTML='<p class="muted">Henüz ikinci puanlanmış cevap yok.</p>';return}
+    box.innerHTML=`<div class="quality-kpi-grid"><article><span>Çift puanlanan</span><b>${a.pairs}</b></article><article><span>Uyum (±${a.tolerance_points} puan)</span><b>%${a.agreement_percent}</b></article><article><span>Ort. mutlak fark</span><b>${a.mean_abs_diff}</b></article><article><span>Korelasyon (r)</span><b>${a.correlation??'—'}</b></article></div>`+
+      (a.disagreements.length?`<h4>Uyuşmazlık kuyruğu (${a.disagreements.length})</h4>`+a.disagreements.map(d=>`<article class="record"><div class="section-head"><div><b>${esc(d.student_no)} · fark ${d.diff} puan</b><small>${esc(d.first_grader||'—')}: ${d.first} · ${esc(d.second_grader)}: ${d.second}</small></div></div><div class="row">${crit.map(c=>`<label>${esc(c.label)} (0–${c.max_points})<input type="number" min="0" max="${c.max_points}" step="0.5" data-rcrit="${esc(c.id)}"></label>`).join('')}<button type="button" class="primary small" data-resolve="${d.student_id}">Hakem puanını kaydet</button></div></article>`).join(''):'<p class="muted">Uyuşmazlık yok.</p>');
+  }catch(e){box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
+});
 function fillAnswerGroupQuestions(){const sel=document.getElementById('answerGroupQuestion');if(!sel)return;const prev=sel.value;sel.innerHTML=gradeClassicQuestions().map(q=>`<option value="${q.id}">Soru ${q.order_no} (${q.points} puan)</option>`).join('');if(prev)sel.value=prev;}
 document.getElementById('answerGroupCard')?.addEventListener('toggle',e=>{if(e.target.open)fillAnswerGroupQuestions()});
 async function loadAnswerGroups(){

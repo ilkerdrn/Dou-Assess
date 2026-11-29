@@ -26,7 +26,7 @@ def _put(path: str, payload: dict):
 
 def test_660_release_contract():
     assert APP_VERSION == "6.70-production-hardening"
-    assert EXPECTED_SCHEMA_REVISION == "0048_question_bank_versions"
+    assert EXPECTED_SCHEMA_REVISION == "0049_response_second_scores"
 
 
 def test_660_project_rubric_outcome_and_student_result_flow():
