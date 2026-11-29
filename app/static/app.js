@@ -3575,3 +3575,47 @@ document.querySelector('#reportCatalog')?.addEventListener('click',async ev=>{
   if(r.scope!=='none'&&!id)return toast('Önce kapsamı seçin.','error');
   try{await downloadApi(r.url(id,document.querySelector('#reportYear')?.value.trim()),r.file);toast(`${r.title} indirildi.`);}catch(e){toast(e.message,'error');}
 });
+
+/* Akreditasyon başlatma sihirbazı: 1 Program/çerçeve -> 2 Dönem/tarih/sorumlu -> 3 Ön kontrol -> 4 Özet ve oluştur */
+const accredWizard={step:1,data:{},preview:null,frameworks:[]};
+function wizDefaults(){const t=new Date();const add=d=>{const x=new Date(t.getTime()+d*864e5);return x.toISOString().slice(0,10)};return {academic_year:(typeof actionCenterYear==='function'?actionCenterYear():'2026-2027'),application_type:'general',evaluation_mode:'site_visit',self_evaluation_due:add(60),correction_due:add(100),visit_date:add(150),seed_evidence_tasks:true,max_tasks:20,owner:state.currentUser?.email||'',evidence_owner:''};}
+async function openAccredWizard(){
+  try{accredWizard.frameworks=await api('GET','/api/quality360/frameworks');}catch(e){return toast(e.message,'error');}
+  accredWizard.step=1;accredWizard.preview=null;accredWizard.data={...wizDefaults(),program_id:Number(document.querySelector('#q360Program')?.value||0)||(state.programs?.[0]?.id||0),framework_profile_id:[...accredWizard.frameworks].reverse().find(f=>f.framework_family==='MÜDEK')?.id||accredWizard.frameworks[0]?.id||0};
+  let dlg=document.querySelector('#accredWizardDialog');if(dlg)dlg.remove();
+  dlg=document.createElement('dialog');dlg.id='accredWizardDialog';dlg.className='version-dialog wizard-dialog';document.body.appendChild(dlg);
+  dlg.addEventListener('close',()=>dlg.remove());renderAccredWizard();dlg.showModal();
+}
+function readAccredWizardStep(){
+  const dlg=document.querySelector('#accredWizardDialog'),g=sel=>dlg.querySelector(sel);const d=accredWizard.data;
+  if(accredWizard.step===1){d.program_id=Number(g('[name=program]').value);d.framework_profile_id=Number(g('[name=framework]').value);}
+  if(accredWizard.step===2){d.academic_year=g('[name=year]').value.trim();d.application_type=g('[name=type]').value;d.evaluation_mode=g('[name=mode]').value;d.self_evaluation_due=g('[name=sed]').value||null;d.correction_due=g('[name=cd]').value||null;d.visit_date=g('[name=vd]').value||null;d.owner=g('[name=owner]').value.trim();d.evidence_owner=g('[name=eowner]').value.trim();}
+}
+function renderAccredWizard(){
+  const dlg=document.querySelector('#accredWizardDialog');if(!dlg)return;const w=accredWizard,d=w.data;
+  const steps=['Program ve çerçeve','Dönem, tarih ve sorumlular','Hazırlık ön kontrolü','Özet ve başlat'];
+  const head=`<h3>Akreditasyon başlat</h3><ol class="wizard-steps">${steps.map((t,i)=>`<li class="${i+1===w.step?'active':i+1<w.step?'done':''}"><b>${i+1}</b> ${esc(t)}</li>`).join('')}</ol>`;
+  let body='';
+  if(w.step===1)body=`<label>Program<select name="program">${(state.programs||[]).map(p=>`<option value="${p.id}" ${p.id===d.program_id?'selected':''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label><label>Akreditasyon çerçevesi<select name="framework">${w.frameworks.map(f=>`<option value="${f.id}" ${f.id===d.framework_profile_id?'selected':''}>${esc(f.framework_family)} · ${esc(f.version)}</option>`).join('')}</select></label><p class="muted">Çerçeve sürümü başvuruya dondurulur; sonradan değişen ölçütler bu başvuruyu etkilemez.</p>`;
+  if(w.step===2)body=`<div class="row"><label>Akademik yıl<input name="year" value="${esc(d.academic_year)}"></label><label>Başvuru türü<select name="type"><option value="general" ${d.application_type==='general'?'selected':''}>Genel değerlendirme</option><option value="interim" ${d.application_type==='interim'?'selected':''}>Ara değerlendirme</option><option value="renewal" ${d.application_type==='renewal'?'selected':''}>Yeniden değerlendirme</option><option value="monitoring" ${d.application_type==='monitoring'?'selected':''}>İzleme</option></select></label><label>Değerlendirme biçimi<select name="mode"><option value="site_visit" ${d.evaluation_mode==='site_visit'?'selected':''}>Yerinde ziyaret</option><option value="report_only" ${d.evaluation_mode==='report_only'?'selected':''}>Yalnız rapor</option></select></label></div><div class="row"><label>Öz değerlendirme teslimi<input type="date" name="sed" value="${d.self_evaluation_due||''}"></label><label>Düzeltme teslimi<input type="date" name="cd" value="${d.correction_due||''}"></label><label>Ziyaret tarihi<input type="date" name="vd" value="${d.visit_date||''}"></label></div><div class="row"><label>Başvuru sorumlusu (e-posta)<input name="owner" value="${esc(d.owner)}"></label><label>Kanıt toplama sorumlusu (e-posta)<input name="eowner" value="${esc(d.evidence_owner)}" placeholder="boşsa başvuru sorumlusu"></label></div><p class="muted">Tarihler önerilendir; değiştirebilirsiniz.</p>`;
+  if(w.step===3){const p=w.preview;body=!p?'<p class="muted">Ön kontrol yükleniyor…</p>':`${p.duplicate_warning?'<div class="alert">Bu program, çerçeve ve yıl için etkin bir başvuru zaten var. Aynı tür için yenisi açılamaz; mevcut başvuruyu açın.</div>':''}<div class="role-kpi-grid"><article><span>Çerçeve</span><b>${esc(p.framework.family)}</b><small>${esc(p.framework.version)}</small></article><article><span>Görünür hazırlık</span><b>%${p.readiness_percent??0}</b><small>${esc(p.readiness_label||'')}</small></article><article><span>Eksik kanıt konusu</span><b>${p.gap_count}</b></article></div><h4>İlk kanıt listesi (en öncelikli ${Math.min(p.gaps.length,10)})</h4>${p.gaps.slice(0,10).map(g=>`<article class="record"><b>${esc(g.criterion_code||'')} ${esc(g.title||'')}</b><small>${g.missing_evidence.map(esc).join(' · ')}</small></article>`).join('')||'<p class="muted">Eksik kanıt görünmüyor.</p>'}`;}
+  if(w.step===4)body=`<ul class="note"><li>Program: <b>${esc((state.programs||[]).find(p=>p.id===d.program_id)?.code||d.program_id)}</b>, çerçeve: <b>${esc(w.frameworks.find(f=>f.id===d.framework_profile_id)?.framework_family||'')} ${esc(w.frameworks.find(f=>f.id===d.framework_profile_id)?.version||'')}</b>, yıl: <b>${esc(d.academic_year)}</b></li><li>Kilometre taşları takvime yazılır: öz değerlendirme teslimi, düzeltme teslimi${d.evaluation_mode==='site_visit'?', ziyaret':''}.</li><li>Eksik kanıt görevleri sorumluya atanır (en çok ${d.max_tasks}).</li></ul><label class="check"><input type="checkbox" name="seed" ${d.seed_evidence_tasks?'checked':''}> Eksik kanıtlar için görev üret</label>`;
+  dlg.innerHTML=head+`<div class="wizard-body">${body}</div><div class="row wizard-actions"><button type="button" class="ghost" data-wiz="cancel">Vazgeç</button>${w.step>1?'<button type="button" class="ghost" data-wiz="back">Geri</button>':''}<button type="button" class="primary" data-wiz="next" ${w.step===3&&w.preview?.duplicate_warning?'disabled':''}>${w.step===4?'Başvuruyu başlat':'İleri'}</button></div>`;
+}
+document.querySelector('#accredWizardOpen')?.addEventListener('click',openAccredWizard);
+document.addEventListener('click',async ev=>{
+  const b=ev.target.closest('#accredWizardDialog [data-wiz]');if(!b)return;const w=accredWizard,dlg=document.querySelector('#accredWizardDialog');
+  const act=b.dataset.wiz;
+  if(act==='cancel'){dlg.close();return}
+  if(act==='back'){readAccredWizardStep();w.step--;renderAccredWizard();return}
+  readAccredWizardStep();
+  if(w.step===2&&!w.data.academic_year)return toast('Akademik yılı girin.','error');
+  if(w.step===1||w.step===2){w.step++;w.preview=null;renderAccredWizard();
+    if(w.step===3){try{const q=new URLSearchParams({program_id:w.data.program_id,framework_profile_id:w.data.framework_profile_id,academic_year:w.data.academic_year,application_type:w.data.application_type});w.preview=await api('GET','/api/compliance/wizard/preview?'+q);}catch(e){toast(e.message,'error');w.step=2;}renderAccredWizard();}
+    return}
+  if(w.step===3){w.step=4;renderAccredWizard();return}
+  if(w.step===4){
+    w.data.seed_evidence_tasks=!!dlg.querySelector('[name=seed]')?.checked;
+    try{const r=await api('POST','/api/compliance/wizard/start',w.data);dlg.close();toast(`Başvuru oluşturuldu · ${r.milestones} kilometre taşı, ${r.evidence_tasks} kanıt görevi.`);if(typeof prepareQuality360==='function')prepareQuality360();}catch(e){toast(e.message,'error');}
+  }
+});
