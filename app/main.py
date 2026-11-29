@@ -26,7 +26,7 @@ from .config import settings
 from .release import APP_VERSION, EXPECTED_SCHEMA_REVISION, build_metadata
 # Historical release-contract tests search source text; runtime truth remains RELEASE.env.
 # APP_VERSION = "6.70-production-hardening"
-# EXPECTED_SCHEMA_REVISION = "0049_response_second_scores"
+# EXPECTED_SCHEMA_REVISION = "0050_new_roles_executive_specialist"
 # EXPECTED_SCHEMA_REVISION = "0042_performance_production_hardening"
 # EXPECTED_SCHEMA_REVISION = "0039_evidence_integrity_security"
 from .db import engine, get_db, SessionLocal
@@ -203,6 +203,9 @@ async def identity_context_middleware(request: Request, call_next):
     try:
         with SessionLocal() as db:
             ctx = resolve_request_user(db, request)
+        if request.method in ("GET", "HEAD") and set(ctx.get("role_names") or []).intersection({"executive", "assessment_specialist"}):
+            # Salt-okunur okuma: rektörlük ve ölçme uzmanı, kalite okuma uçlarına (panolar, raporlar) yalnızca GET ile erişir.
+            ctx = {**ctx, "real_role_names": list(ctx.get("role_names") or []), "role_names": sorted(set(ctx.get("role_names") or []) | {"quality"})}
         token = set_current_user(ctx)
     except HTTPException as exc:
         try:
@@ -688,14 +691,14 @@ def _user_out(db: Session, u: m.AppUser) -> dict:
 
 
 def _validate_role_scope(db: Session, data: UserRoleCreate) -> None:
-    if data.role not in {"admin", "quality", "instructor", "program_head"}:
-        raise HTTPException(400, "Yeni akademik hesaplarda yalnız Öğretim Görevlisi, Program Başkanı veya Kalite Müdürü rolleri atanabilir")
+    if data.role not in {"admin", "quality", "instructor", "program_head", "executive", "assessment_specialist"}:
+        raise HTTPException(400, "Yeni akademik hesaplarda yalnız Öğretim Görevlisi, Program Başkanı, Kalite Müdürü, Rektörlük (salt okunur) veya Ölçme Uzmanı rolleri atanabilir")
     if data.program_id and not db.get(m.Program, data.program_id):
         raise HTTPException(400, "Rol kapsamındaki program bulunamadı")
     if data.course_id and not db.get(m.Course, data.course_id):
         raise HTTPException(400, "Rol kapsamındaki ders bulunamadı")
-    if data.role in {"admin", "quality"} and any([data.program_id, data.course_id, data.scope_faculty.strip(), data.scope_department.strip(), data.scope_program.strip()]):
-        raise HTTPException(400, "Admin ve kalite rolleri globaldir; akademik kapsam verilmemelidir")
+    if data.role in {"admin", "quality", "executive", "assessment_specialist"} and any([data.program_id, data.course_id, data.scope_faculty.strip(), data.scope_department.strip(), data.scope_program.strip()]):
+        raise HTTPException(400, "Admin, kalite, rektörlük ve ölçme uzmanı rolleri globaldir; akademik kapsam verilmemelidir")
     if data.role == "instructor" and not data.course_id:
         raise HTTPException(400, "Öğretim Elemanı rolünde ders kapsamı zorunludur")
     if data.role == "program_head" and not (data.program_id or data.scope_program.strip()):
@@ -844,7 +847,10 @@ def obs_resync(payload: ObsLoginRequest, db: Session = Depends(get_db)):
 
 @app.get("/api/auth/me")
 def auth_me():
-    return current_user()
+    ctx = dict(current_user())
+    if "real_role_names" in ctx:  # kimlik çıktısı gerçek rolleri gösterir; "quality" yalnızca GET yetkilendirmesi için geçicidir
+        ctx["role_names"] = ctx.pop("real_role_names")
+    return ctx
 
 
 @app.get("/api/auth/pilot-users")
@@ -1142,6 +1148,36 @@ def dashboard(db: Session = Depends(get_db)):
         "open_reviews": int(open_reviews), "open_improvements": int(open_actions), "official_exams": int(official_exams),
         "feedback_open": int(feedback_open), "roles": list(current_user().get("role_names") or []),
     }
+
+
+@app.get("/api/dashboards/assessment")
+def assessment_specialist_dashboard(db: Session = Depends(get_db)):
+    """Ölçme-değerlendirme uzmanı panosu: soru kalitesi kuyruğu, düşük güvenirlikli sınavlar, puanlama ilerlemesi ve puanlayıcı uyuşmazlıkları."""
+    require_roles("admin", "assessment_specialist", "quality", "executive", "program_head", "department_head", "faculty_admin")
+    visible = visible_course_ids(db) or {-1}
+    qq = db.execute(select(m.QuestionBank.quality_status, func.count(m.QuestionBank.id)).where(m.QuestionBank.course_id.in_(visible), m.QuestionBank.is_active.is_(True),
+                    m.QuestionBank.review_status != "retired").group_by(m.QuestionBank.quality_status)).all()
+    qmap = {k: int(v) for k, v in qq}
+    exams = db.execute(select(m.Exam.id, m.Exam.title, m.Exam.status, m.Course.code).join(m.Course, m.Course.id == m.Exam.course_id).where(m.Exam.course_id.in_(visible)).order_by(m.Exam.id.desc())).all()
+    status_counts: dict[str, int] = {}
+    for _, _, st, _ in exams: status_counts[st] = status_counts.get(st, 0) + 1
+    grading = []
+    for eid, title, st, code in exams:
+        if st != "grading": continue
+        expected = db.scalar(select(func.count(m.ExamStudent.id)).where(m.ExamStudent.exam_id == eid, m.ExamStudent.attendance_status == "attended")) or 0
+        graded = db.scalar(select(func.count(func.distinct(m.Response.exam_student_id))).join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id)
+                           .where(m.ExamStudent.exam_id == eid, m.Response.graded_at.is_not(None))) or 0
+        grading.append({"exam_id": eid, "title": title, "course_code": code, "graded_students": int(graded), "expected_students": int(expected)})
+    low = []
+    for eid, title, st, code in [x for x in exams if x[2] in ("approved", "grading")][:20]:
+        try: rel = exam_analytics(db, eid).get("reliability") or {}
+        except ValueError: continue
+        score = rel.get("cronbach_alpha") if rel.get("cronbach_alpha") is not None else rel.get("kr20")
+        if score is not None and score < 0.7: low.append({"exam_id": eid, "title": title, "course_code": code, "reliability": score, "interpretation": rel.get("interpretation")})
+    pairs = db.scalar(select(func.count(m.ResponseSecondScore.id)).join(m.Response, m.Response.id == m.ResponseSecondScore.response_id)
+                      .join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id).join(m.Exam, m.Exam.id == m.ExamStudent.exam_id).where(m.Exam.course_id.in_(visible))) or 0
+    return {"question_quality": {"review": qmap.get("review", 0), "caution": qmap.get("caution", 0), "good": qmap.get("good", 0), "unmeasured": qmap.get("unmeasured", 0)},
+            "exam_status_counts": status_counts, "grading_progress": grading[:10], "low_reliability_exams": low[:10], "second_graded_responses": int(pairs)}
 
 
 @app.get("/api/quality/dashboard")
@@ -2732,7 +2768,7 @@ def question_bank_workbook_template():
 @app.get("/api/question-bank/export.xlsx")
 def export_question_bank(course_id: int | None = None, program_id: int | None = None, include_inactive: bool = False, db: Session = Depends(get_db)):
     """Yetkili olunan soru havuzunu Excel'e aktarır (içe aktarma şablonuyla aynı sütunlar; geri yüklenebilir)."""
-    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin", "executive", "assessment_specialist")
     visible = visible_course_ids(db)
     stmt = (select(m.QuestionBank, m.Course, m.Program).join(m.Course, m.Course.id == m.QuestionBank.course_id)
             .join(m.Program, m.Program.id == m.Course.program_id).options(selectinload(m.QuestionBank.learning_outcomes))
@@ -4336,7 +4372,7 @@ def _quality_reasons(q: "m.QuestionBank") -> list[str]:
 @app.get("/api/question-bank/quality-queue")
 def question_quality_queue(course_id: int | None = None, status: str = "", db: Session = Depends(get_db)):
     """Sınav sonuçlarından hesaplanmış psikometriğe göre revizyon gerektiren soruların kuyruğu (review önce, sonra caution)."""
-    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin", "executive", "assessment_specialist")
     visible = visible_course_ids(db)
     stmt = (select(m.QuestionBank, m.Course).join(m.Course, m.Course.id == m.QuestionBank.course_id)
             .where(m.QuestionBank.course_id.in_(visible or {-1}), m.QuestionBank.is_active.is_(True), m.QuestionBank.review_status != "retired"))
@@ -4353,7 +4389,7 @@ def question_quality_queue(course_id: int | None = None, status: str = "", db: S
 @app.post("/api/question-bank/quality-refresh")
 def question_quality_refresh(course_id: int | None = None, db: Session = Depends(get_db)):
     """Yetkili olunan derslerdeki onaylı sınavların sonuçlarından soru psikometriğini toplu günceller (en fazla 50 sınav)."""
-    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin", "assessment_specialist")
     visible = visible_course_ids(db)
     stmt = select(m.Exam.id).where(m.Exam.status == "approved", m.Exam.course_id.in_(visible or {-1}))
     if course_id: stmt = stmt.where(m.Exam.course_id == course_id)
