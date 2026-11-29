@@ -1418,6 +1418,32 @@ function resetBankEditor(){
   if(document.getElementById('bankLoSelect'))setSelectedValues(document.getElementById('bankLoSelect'),[]);syncBankOutcomePicker([]);
   document.getElementById('bankText').value='';document.getElementById('bankCorrect').value='A';document.getElementById('bankTags').value='';fillChoices('bank',null);syncBankTypeUI();
 }
+
+async function loadBankQuality(){
+  const box=document.querySelector('#bankQualityBox');if(!box)return;
+  try{
+    const course=document.getElementById('bankFilterCourse')?.value||'';
+    const d=await api('GET','/api/question-bank/quality-queue'+(course?`?course_id=${encodeURIComponent(course)}`:''));
+    if(!d.total){box.innerHTML='<p class="muted">Kuyrukta soru yok. Önce "Sınav sonuçlarından güncelle" ile onaylı sınav verisini işleyin.</p>';return}
+    box.innerHTML=`<p class="muted">${d.total} soru · ${d.review} revizyon gerekli · ${d.caution} dikkat</p>`+d.items.map(x=>`<article class="record"><div class="section-head"><div><b>${esc(x.course_code)} · ${esc(x.text)}</b><small>${x.quality_status==='review'?'Revizyon gerekli':'Dikkat'} · güçlük ${x.difficulty_index==null?'—':x.difficulty_index} · ayırt edicilik ${x.discrimination_index==null?'—':x.discrimination_index} · ${x.sample_size} öğrenci · ${x.usage_count} kez kullanıldı</small></div></div><ul class="note">${x.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>Örneklem küçük</li>'}</ul><div class="row"><button type="button" class="ghost small" data-quality-act="revision" data-qid="${x.id}" data-rs="${esc(x.review_status)}">Revizyona al</button><button type="button" class="ghost small" data-quality-act="retired" data-qid="${x.id}" data-rs="${esc(x.review_status)}">Emekliye ayır</button></div></article>`).join('');
+  }catch(e){box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
+}
+document.getElementById('bankQualityLoad')?.addEventListener('click',loadBankQuality);
+document.getElementById('bankQualityCard')?.addEventListener('toggle',e=>{if(e.target.open)loadBankQuality()});
+document.getElementById('bankQualityRefresh')?.addEventListener('click',async()=>{try{const course=document.getElementById('bankFilterCourse')?.value||'';const r=await api('POST','/api/question-bank/quality-refresh'+(course?`?course_id=${encodeURIComponent(course)}`:''),{});toast(`${r.exams} sınavdan ${r.updated_bank_questions} soru güncellendi.`);await loadBankQuality();}catch(e){toast(e.message,'error');}});
+document.getElementById('bankQualityBox')?.addEventListener('click',async ev=>{
+  const b=ev.target.closest('[data-quality-act]');if(!b)return;
+  const act=b.dataset.qualityAct;if(act==='retired'&&!confirm('Soru havuzdan emekliye ayrılsın mı?'))return;
+  try{
+    const flow={draft:['review','retired'],review:['revision','approved','draft'],revision:['review','draft'],approved:['institutional','revision','retired'],institutional:['revision','retired'],retired:['draft']};
+    const path=(from,to)=>{const q=[[from]],seen=new Set([from]);while(q.length){const p=q.shift(),last=p[p.length-1];if(last===to)return p.slice(1);for(const n of flow[last]||[])if(!seen.has(n)){seen.add(n);q.push([...p,n]);}}return null;};
+    const steps=path(b.dataset.rs||'draft',act);
+    if(!steps)throw new Error('Bu durumdan geçiş yapılamıyor.');
+    for(const st of steps)await api('POST',`/api/question-bank/${b.dataset.qid}/review`,{status:st,note:'Soru kalitesi kuyruğundan'});
+    toast(act==='retired'?'Soru emekliye ayrıldı.':'Soru revizyona alındı.');await loadBankQuality();
+  }catch(e){toast(e.message,'error');}
+});
+document.getElementById('bankExportDownload')?.addEventListener('click',async()=>{try{const course=document.getElementById('bankFilterCourse')?.value||'';await downloadApi('/api/question-bank/export.xlsx'+(course?`?course_id=${encodeURIComponent(course)}`:''),'DOU-Assess-Soru-Havuzu-Disa-Aktarim.xlsx');toast('Soru havuzu Excel olarak indirildi.');}catch(e){toast(e.message,'error');}});
 document.getElementById('bankTemplateDownload')?.addEventListener('click',async()=>{try{await downloadApi('/api/import/question-bank/template','DOU-Assess-Soru-Havuzu-Sablonu.xlsx');toast('Soru havuzu Excel şablonu indirildi.');}catch(e){toast(e.message,'error');}});
 document.getElementById('bankFocusImport')?.addEventListener('click',()=>{const card=document.getElementById('bankImportCard');card?.classList.remove('hidden');card?.scrollIntoView({behavior:'smooth',block:'start'});});
 document.getElementById('bankImportClose')?.addEventListener('click',()=>document.getElementById('bankImportCard')?.classList.add('hidden'));
