@@ -23,6 +23,7 @@ function msgText(payload){
 }
 
 async function api(method,path,body){
+  if(method!=='GET'&&method!=='HEAD'&&typeof isReadOnlyExecutive==='function'&&isReadOnlyExecutive())throw new Error('Rektörlük rolü salt okunurdur; bu işlem yapılamaz.');
   const opts={method,headers:{}};
   if(state.authConfig?.auth_required){
     const token=sessionStorage.getItem('douEntraAccessToken');

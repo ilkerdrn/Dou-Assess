@@ -993,7 +993,7 @@ class AppUser(Base):
 class UserRoleAssignment(Base):
     __tablename__ = "user_role_assignments"
     __table_args__ = (
-        CheckConstraint("role IN ('admin','quality','instructor','program_head','department_head','faculty_admin')", name="ck_user_role_valid"),
+        CheckConstraint("role IN ('admin','quality','instructor','program_head','department_head','faculty_admin','executive','assessment_specialist')", name="ck_user_role_valid"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id", ondelete="CASCADE"), nullable=False, index=True)
