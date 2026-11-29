@@ -127,7 +127,8 @@ document.getElementById('workflowModal')?.addEventListener('click',e=>{if(e.targ
 document.getElementById('workflowModalForm')?.addEventListener('submit',e=>{e.preventDefault();const out={};document.querySelectorAll('#workflowModalFields [data-workflow-name]').forEach(el=>out[el.dataset.workflowName]=el.value);closeWorkflowModal(out);});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.getElementById('workflowModal')?.classList.contains('hidden'))closeWorkflowModal(null);});
 
-function roleNames(){return new Set(state.currentUser?.role_names||[]);}
+function roleNames(){const n=new Set(state.currentUser?.role_names||[]);if(n.has('executive')||n.has('assessment_specialist'))n.add('quality');return n;}
+function isReadOnlyExecutive(){const n=new Set(state.currentUser?.role_names||[]);return n.has('executive')&&!['admin','quality','instructor','program_head','department_head','faculty_admin','assessment_specialist'].some(r=>n.has(r));}
 function hasAnyRole(...roles){const names=roleNames();return roles.some(r=>names.has(r));}
 function isAdmin(){return hasAnyRole('admin');}
 function canAcademicMaster(){return hasAnyRole('admin','program_head');}
@@ -372,12 +373,40 @@ async function checkReady(){
 function statusLabel(status){return ({draft:'Taslak',ready:'Hazır',grading:'Değerlendirme',approved:'Onaylı',archived:'Arşiv'})[status]||status||'—';}
 function statusClass(status){return `status-${status||'draft'}`;}
 function dashboardPersona(){
+  const rn=new Set(state.currentUser?.role_names||[]);
+  if(!rn.has('admin')&&rn.has('executive'))return {badge:'Rektörlük / Üst Yönetim',title:'Kurumun ölçme ve kalite görünümü.',copy:'Program başarısı, riskli dersler ve açık kalite işleri tek bakışta. Bu rol salt okunurdur.',primary:'Rapor Merkezi'};
+  if(!rn.has('admin')&&rn.has('assessment_specialist'))return {badge:'Ölçme-Değerlendirme Uzmanı',title:'Sınav ve soru kalitesini izleyin.',copy:'Revizyon bekleyen sorular, güvenirliği düşük sınavlar, puanlama ilerlemesi ve puanlayıcı uyuşmazlıkları.',primary:'Soru kalitesi'};
   if(isAdmin())return {badge:'Sistem Yöneticisi',title:'Pilotun işletim ve kullanıcı akışını kontrol edin.',copy:'Kurumsal hazırlık, kullanıcılar, geri bildirimler ve kalite göstergeleri bugün sizin çalışma kuyruğunuz.',primary:'Kurumsal Pilot'};
   if(isQualityOnly())return {badge:'Kalite Müdürü',title:'Ölçüm açıklarını ve kanıt zincirini tamamlayın.',copy:'Riskli Öğrenim ve Program Çıktıları sonuçlarını, açık aksiyonları ve akreditasyon kanıtlarını tek yerden takip edin.',primary:'Yönetim & Kalite'};
   if(hasAnyRole('program_head'))return {badge:'Program Başkanı',title:'Programınızın ölçme kalitesini izleyin.',copy:'Ölçülmeyen dersleri, riskli çıktıları ve devam eden sınavları öncelik sırasına göre görün.',primary:'Yönetim & Kalite'};
   return {badge:'Öğretim Elemanı',title:'Bugün ne yapmak istiyorsunuz?',copy:'Ders, soru, sınav ve değerlendirme işlemleriniz tek sırada. İhtiyacınız olmayan yönetim ekranları gizlidir.',primary:'Derslerim'};
 }
+async function renderRolePanel(){
+  const box=document.querySelector('#dashboardRolePanel');if(!box)return;
+  const rn=new Set(state.currentUser?.role_names||[]);
+  const exec=rn.has('executive')&&!rn.has('admin'),spec=rn.has('assessment_specialist')&&!rn.has('admin');
+  if(!exec&&!spec){box.classList.add('hidden');box.innerHTML='';return}
+  box.classList.remove('hidden');box.innerHTML='<p class="muted">Pano yükleniyor…</p>';
+  try{
+    if(exec){
+      const q=await api('GET','/api/quality/dashboard');const s=q.summary||{};
+      const kpi=(l,v,sub)=>`<article><span>${esc(l)}</span><b>${esc(v)}</b>${sub?`<small>${esc(sub)}</small>`:''}</article>`;
+      box.innerHTML=`<div class="section-head"><div><span class="eyebrow">KURUM GÖRÜNÜMÜ</span><h3>Ölçme ve kalite durumu</h3></div><span class="badge">Salt okunur</span></div><div class="role-kpi-grid">${kpi('Program',s.program_count??0)}${kpi('Ders',s.course_count??0,`${s.measured_course_count??0} dersin ölçümü var`)}${kpi('Ölçüm kapsamı',`%${s.measurement_percent??0}`)}${kpi('Öğrenim Çıktısı başarısı',`%${s.learning_outcome_achievement_percent??0}`)}${kpi('Program Çıktısı ort.',s.program_outcome_average??'—',`hedef ${s.program_outcome_target_average??'—'}`)}${kpi('Açık boşluk',s.gap_count??0)}</div>`+
+        `<h4>Programlar</h4><div class="table-wrap"><table class="premium-table"><thead><tr><th>Program</th><th>Ders</th><th>Ölçüm kapsamı</th><th>Öğrenci</th><th>Sınav</th></tr></thead><tbody>${(q.programs||[]).map(p=>`<tr><td><b>${esc(p.program_code)}</b> ${esc(p.program_name)}</td><td>${p.course_count}</td><td>%${p.measurement_percent}</td><td>${p.student_count}</td><td>${p.exam_count}</td></tr>`).join('')||'<tr><td colspan="5">Program yok</td></tr>'}</tbody></table></div>`+
+        `<h4>Dikkat gerektiren dersler</h4>${(q.risk_courses||[]).slice(0,6).map(c=>`<article class="record"><b>${esc(c.course_code)} · ${esc(c.course_name)}</b><small>${esc(c.instructor||'')} · sınıf ort. ${c.class_average??'—'} · boşluk ${c.gap_count}</small></article>`).join('')||'<p class="muted">Riskli ders görünmüyor.</p>'}`+
+        `<div class="row"><button type="button" class="ghost" data-action-call="showPage('programanalytics')">Program Çalışma Alanı</button><button type="button" class="ghost" data-action-call="showPage('institutionalreadiness')">Kurumsal Hazırlık</button><button type="button" class="primary" data-action-call="showPage('reports')">Rapor Merkezi</button></div>`;
+    }else{
+      const a=await api('GET','/api/dashboards/assessment');const qq=a.question_quality;
+      const kpi=(l,v,sub)=>`<article><span>${esc(l)}</span><b>${esc(v)}</b>${sub?`<small>${esc(sub)}</small>`:''}</article>`;
+      box.innerHTML=`<div class="section-head"><div><span class="eyebrow">ÖLÇME-DEĞERLENDİRME</span><h3>Soru ve sınav kalitesi</h3></div></div><div class="role-kpi-grid">${kpi('Revizyon gerekli',qq.review,'soru')}${kpi('Dikkat',qq.caution,'soru')}${kpi('Ölçülmüş iyi',qq.good,'soru')}${kpi('Puanlanan sınav',a.exam_status_counts.grading||0,'şu an')}${kpi('Onaylı sınav',a.exam_status_counts.approved||0)}${kpi('Çift puanlanan cevap',a.second_graded_responses)}</div>`+
+        `<h4>Puanlama ilerlemesi</h4>${a.grading_progress.map(g=>`<article class="record"><b>${esc(g.course_code)} · ${esc(g.title)}</b><small>${g.graded_students}/${g.expected_students} öğrenci puanlandı</small></article>`).join('')||'<p class="muted">Puanlanan sınav yok.</p>'}`+
+        `<h4>Güvenirliği düşük sınavlar (&lt; 0,70)</h4>${a.low_reliability_exams.map(g=>`<article class="record"><b>${esc(g.course_code)} · ${esc(g.title)}</b><small>Güvenirlik ${g.reliability}</small></article>`).join('')||'<p class="muted">Güvenirliği düşük sınav görünmüyor.</p>'}`+
+        `<div class="row"><button type="button" class="primary" data-action-call="showPage('bank')">Soru kalitesi kuyruğu</button><button type="button" class="ghost" data-action-call="showPage('grade')">Değerlendirme</button><button type="button" class="ghost" data-action-call="showPage('analytics')">Sınav Sonuçları</button></div>`;
+    }
+  }catch(e){box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
+}
 function renderDashboardPersona(d){
+  renderRolePanel();
   const p=dashboardPersona();document.getElementById('dashboardRoleBadge').textContent=p.badge;document.getElementById('dashboardGreeting').textContent=p.title;document.getElementById('dashboardRoleCopy').textContent=p.copy;
   const instructor=!canAccreditation()&&!isAdmin();
   const dashPage=document.getElementById('page-dashboard');if(dashPage)dashPage.dataset.persona=instructor?'academic':'management';
@@ -2759,7 +2788,9 @@ function syncRoleScopeUI(){
   const visible={
     instructor:{course:true,hint:'Öğretim Görevlisi yalnız seçilen ders kapsamında soru, sınav, optik, puanlama ve analiz işlemlerini yürütür.'},
     program_head:{program:true,hint:'Program Başkanı seçilen programın akademik, sınav, moderasyon, kalite ve akreditasyon süreçlerini yönetir.'},
-    quality:{hint:'Kalite Müdürü kalite, Öğrenim ve Program Çıktıları, akreditasyon, iyileştirme ve kanıt süreçlerini kurum genelinde izler/yönetir.'}
+    quality:{hint:'Kalite Müdürü kalite, Öğrenim ve Program Çıktıları, akreditasyon, iyileştirme ve kanıt süreçlerini kurum genelinde izler/yönetir.'},
+    assessment_specialist:{hint:'Ölçme-Değerlendirme Uzmanı tüm kurumu okur; yalnız sınav puanlama, ikinci puanlama/hakem ve soru kalitesi işlerinde yazar. Program ve ders yönetemez.'},
+    executive:{hint:'Rektörlük / Üst Yönetim tüm kurumu yalnız OKUR (panolar ve raporlar). Hiçbir kayıt ekleyemez veya değiştiremez.'}
   }[role]||{};
   const map=[['roleProgramWrap','roleProgram','program'],['roleCourseWrap','roleCourse','course'],['roleFacultyWrap','roleFaculty','faculty'],['roleDepartmentWrap','roleDepartment','department'],['roleProgramTextWrap','roleProgramText','programText']];
   map.forEach(([wrap,id,key])=>{const w=document.getElementById(wrap);if(w)w.classList.toggle('hidden',!visible[key]);if(!visible[key]){const el=document.getElementById(id);if(el)el.value='';}});
