@@ -26,7 +26,7 @@ def make_ready(c,pid,fid):
 
 def test_653_release_contract():
     assert APP_VERSION=='6.70-production-hardening'
-    assert EXPECTED_SCHEMA_REVISION=='0049_response_second_scores'
+    assert EXPECTED_SCHEMA_REVISION=='0050_new_roles_executive_specialist'
     assert hasattr(m.AccreditationFinalReport,'decision_basis')
     assert hasattr(m.AccreditationFinalReport,'institution_report_sha256')
 

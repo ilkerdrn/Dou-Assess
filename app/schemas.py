@@ -483,7 +483,7 @@ class AppUserUpdate(BaseModel):
 
 
 class UserRoleCreate(BaseModel):
-    role: Literal["admin", "quality", "instructor", "program_head"]
+    role: Literal["admin", "quality", "instructor", "program_head", "executive", "assessment_specialist"]
     program_id: Optional[int] = None
     course_id: Optional[int] = None
     scope_faculty: str = Field(default="", max_length=255)
