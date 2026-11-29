@@ -14,7 +14,7 @@
 
 ## S2. Bölüm başkanı program çıktılarının gerçekleşmesini inceler — ✅
 - **Adımlar:** Program Çalışma Alanı → program seç → Karar özeti (ölçüm kapsamı %, PÇ ortalaması, riskli ders, açık PUKÖ) → "Öncelikli dersleri aç".
-- **Sürtünme:** dönem karşılaştırması yok (FEATURE_GAP B8); PÇ trendi tek dönem.
+- **Sürtünme:** ders bazında dönem boyunca analiz var (Ders Sonuçları), ancak **program/PÇ düzeyinde** dönem karşılaştırması ve Excel çıktısı yok (FEATURE_GAP B8, kısmen mevcut).
 - **Eksik:** dönemler arası ÖÇ/PÇ **trend grafiği**, hedef altı için tek tıkla PUKÖ aksiyonu başlatma (API var: `assessment_plan_api`, arayüz bağı kısmen).
 - **Test:** analitik testleri ✅.
 - **Başarı:** bölüm başkanı 3 tıkta hedef altı PÇ'nin hangi ders/soruya dayandığını görür.

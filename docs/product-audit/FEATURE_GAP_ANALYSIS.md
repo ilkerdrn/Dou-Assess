@@ -28,7 +28,7 @@ Durum etiketleri `PRODUCT_AUDIT.md` ile aynıdır. "Kanıt" sütunu doğrulanmı
 | B5 | AI soru üretimi | Yok | – | Taslak soru üretimi, **taslak olarak** işaretle, yazar onayı | B4, KVKK | L | P3 |
 | B6 | Doğal dille veri sorgulama | Yok | – | Salt-okunur, yetki süzgeçli sorgu katmanı | AI sağlayıcı kararı | L | P3 |
 | B7 | Anomali tespiti (başarı sıçraması, kopya şüphesi) | Yok | Sınav güvenliği | İstatistiksel kural tabanlı uyarılar (z-skor, cevap deseni benzerliği) | – | M | P2 |
-| B8 | Dönemler arası trend / karşılaştırma raporu | Dönem filtresi var, karşılaştırma raporu yok | Yönetici karar desteği | Dönem×ÖÇ trend grafiği + Excel | – | M | P2 |
+| B8 | Dönemler arası trend / karşılaştırma raporu | **[DÜZELTME]** Ders bazında dönem boyunca analiz **var** (`course_lineage_analytics`, Ders Sonuçları sayfası; program panosunda trend); program/PÇ düzeyinde dönem karşılaştırma ve Excel çıktısı yok | Yönetici karar desteği | Program × dönem × PÇ trend grafiği + Excel | – | M | P2 (kısmen mevcut) |
 | B9 | Rektörlük / ölçme uzmanı rolleri ve panoları | 6 rol; bu ikisi yok | İstenen kullanıcı gruplarına özel pano yok | 2 yeni rol + rol panoları | `authz.py` | M | P2 |
 | B10 | Öğrenci hesabı | Yok (imzalı bağlantı) | Kendi ÖÇ gelişimini sürekli göremez (portalda sınav bazlı eklendi) | OBS öğrenci girişi (Proliz `OgrenciUserCheck`) | A2 | M | P2 |
 | B11 | Akreditasyon çerçevesi **içerik doğrulaması** | Çerçeveler veri olarak yapılandırılmış; kodda "MÜDEK 3.1" etiketi; kaynakta MÜDEK **3.0 (8 Kasım 2023)** bulundu | Güncel olmayan ölçütle rapor | Resmî metinlerle (mudek.org.tr, yokak.gov.tr) satır satır karşılaştır, sürüm etiketini düzelt | Resmî belge erişimi | M | **P1** |

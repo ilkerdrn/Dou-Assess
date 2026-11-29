@@ -5,6 +5,26 @@ Sınırlar: rakip ürünler **kullanılarak test edilmedi** (yalnız kaynak tara
 
 ---
 
+## 0. İlerleme günlüğü (denetimden sonra yapılanlar)
+
+| Madde | Durum | Kanıt |
+|---|---|---|
+| D1/D2 erişilebilirlik (kontrast, etiket, sekme rolü, kaydırma kutusu) | ✅ birleşti (#13) | axe ihlali 625 → 0; CI'da `e2e/test_accessibility_axe.py` |
+| A3 (kısmi) OBS giriş kilitleme | ✅ birleşti (#14) | `test_681` |
+| S4 öğrenci bağlantısı süre sonu | ✅ birleşti (#14) | `test_682` |
+| B1 soru sürümleme | ✅ birleşti (#15) | migration 0048, `test_683` |
+| E5 yük testi + analiz önbelleği | ✅ birleşti (#16) | analytics p95 20,9 sn → 0,4 sn (`docs/ops/LOAD-TEST.md`) |
+| B2 soru havuzu dışa aktarma + Soru Kalitesi Merkezi | ✅ birleşti (#17) | `test_685`, `test_686` |
+| B12 Rapor Merkezi | 🟡 PR #18 açık | 17 rapor, yetkiye göre |
+| A1 nginx IP izin listesi | ⏳ kullanıcı (sunucu) | `docs/ops/NGINX-IP-ALLOWLIST.md` |
+| A2 Proliz izni, C2/B10 (OBS bağımlı) | ⏳ BT | – |
+| A3 (kalan) hız sınırı pilotta, A5 geri yükleme tatbikatı | ⏳ | – |
+| B11 resmî ölçüt doğrulaması, B13 OMR sahası, SMTP | ⏳ dış girdi gerekli | – |
+
+**Düzeltme notu:** İlk raporda "dönem karşılaştırması yok" yazılmıştı; ders bazında dönem boyuna analiz mevcut (FEATURE_GAP B8 düzeltildi). Rubrikli yan yana puanlama ve MÜDEK öz değerlendirme taslağı da zaten vardı (daha önce düzeltildi).
+
+---
+
 ## 1. Sorulara kesin cevaplar
 
 **1. DOU Assess bugün hangi seviyede?**
