@@ -1,0 +1,25 @@
+/* DOU Assess tasarım tokenları (docs/product-audit/DESIGN_SYSTEM.md).
+   Yeni ekranlar yalnız bu tokenları kullanır. Eski değişken adları styles.css sonundaki "köprü" bloğu ile bu tokenlara bağlanır.
+   Kural: metin kontrastı >= 4,5:1 (test: tests/test_691_design_tokens.py). */
+:root{
+  /* marka */
+  --brand-50:#fdf1f3; --brand-600:#b3132b; --brand-700:#8f0e21;
+  /* metin / nötr */
+  --ink-900:#20242a; --ink-700:#475467; --ink-600:#5b6676;
+  --gray-0:#ffffff; --gray-50:#f7f8fa; --gray-100:#f4f6f8; --gray-200:#e3e7ec; --gray-300:#cdd3da;
+  /* anlam renkleri (beyaz üzerinde >= 4,5:1) */
+  --success-700:#0f7a4a; --success-50:#eef9f3;
+  --warning-700:#b45309; --warning-50:#fff7ed;
+  --danger-700:#9a3412;  --danger-50:#fff1ec;
+  --info-700:#1d4ed8;    --info-50:#eff4ff;
+  /* tipografi ölçeği */
+  --fs-12:12px; --fs-14:14px; --fs-16:16px; --fs-18:18px; --fs-20:20px; --fs-24:24px; --fs-30:30px;
+  /* boşluk (4 px taban) */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-6:24px; --sp-8:32px; --sp-12:48px;
+  /* köşe yarıçapı */
+  --r-sm:6px; --r-md:10px; --r-lg:16px; --r-pill:999px;
+  /* gölge */
+  --sh-1:0 1px 2px rgba(16,24,40,.06); --sh-2:0 8px 24px rgba(16,24,40,.10); --sh-3:0 24px 60px rgba(16,24,40,.18);
+  /* odak halkası (>= 3:1) */
+  --focus-ring:0 0 0 3px rgba(179,19,43,.35);
+}

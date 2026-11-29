@@ -1,0 +1,2 @@
+/* === Tasarım tokenı köprüsü (tokens.css): eski değişken adları tek kaynağa bağlanır. styles.css'ten SONRA yüklenmelidir (index.html). === */
+:root{--muted:var(--ink-600);--ink-soft:var(--ink-600);--ok:var(--success-700);--line:var(--gray-200);--bg:var(--gray-100);--red:var(--brand-600);--red2:var(--brand-700);--card:var(--gray-0)}
