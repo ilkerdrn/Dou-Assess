@@ -2222,3 +2222,12 @@ dialog.wizard-dialog{width:min(820px,94vw)}
 .wizard-steps li.done{color:#0f7a4a}
 .wizard-body{display:grid;gap:12px;margin-bottom:14px}
 .wizard-actions{justify-content:flex-end}
+
+/* Rol panoları (rektörlük, ölçme uzmanı) */
+#dashboardRolePanel{display:grid;gap:14px}
+#dashboardRolePanel h4{margin:6px 0 0;font-size:14px}
+.role-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.role-kpi-grid article{display:grid;gap:4px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:#fafbfc}
+.role-kpi-grid article span{font-size:12px;font-weight:700;color:var(--muted)}
+.role-kpi-grid article b{font-size:26px;line-height:1.1;color:var(--ink);font-variant-numeric:tabular-nums}
+.role-kpi-grid article small{font-size:11px;color:var(--muted)}

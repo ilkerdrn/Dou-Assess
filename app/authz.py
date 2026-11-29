@@ -20,7 +20,11 @@ ROLE_LABELS = {
     "program_head": "Program Başkanı",
     "department_head": "Bölüm Başkanı",
     "faculty_admin": "Fakülte / MYO Yöneticisi",
+    "executive": "Rektörlük / Üst Yönetim (salt okunur)",
+    "assessment_specialist": "Ölçme-Değerlendirme Uzmanı",
 }
+# Tüm kurumu OKUYABİLEN roller. executive hiçbir yazma yapamaz; assessment_specialist yalnız sınav/soru/puanlama işlerinde yazabilir.
+READ_ALL_ROLES = {"admin", "quality", "executive", "assessment_specialist"}
 VALID_ROLES = set(ROLE_LABELS)
 PILOT_HEADER = "X-DOU-Pilot-User"
 _current_user: ContextVar[dict[str, Any] | None] = ContextVar("dou_current_user", default=None)
@@ -255,6 +259,8 @@ def can_access_program(db: Session, program: m.Program, *, write: bool = False, 
         return True
     if "quality" in names:
         return not write or accreditation
+    if names.intersection({"executive", "assessment_specialist"}) and not write:
+        return True
     for a in roles:
         role = a.get("role")
         if role in {"program_head", "department_head", "faculty_admin"} and _assignment_matches_program(a, program):
@@ -281,6 +287,8 @@ def can_access_course(db: Session, course: m.Course, *, write: bool = False, acc
         return True
     if "quality" in names:
         return not write or accreditation
+    if names.intersection({"executive", "assessment_specialist"}) and not write:
+        return True
     program = db.get(m.Program, course.program_id)
     if program and any(
         a.get("role") in {"program_head", "department_head", "faculty_admin"} and _assignment_matches_program(a, program)
@@ -294,6 +302,8 @@ def can_access_course(db: Session, course: m.Course, *, write: bool = False, acc
 
 
 def can_access_exam(db: Session, exam: m.Exam, *, write: bool = False, accreditation: bool = False) -> bool:
+    if "assessment_specialist" in set(current_user().get("role_names") or []):
+        return True  # ölçme uzmanı: tüm sınavlarda okuma ve puanlama/kalibrasyon yazması (program/ders yönetimi yazması yok)
     course = db.get(m.Course, exam.course_id)
     return bool(course and can_access_course(db, course, write=write, accreditation=accreditation))
 
@@ -368,7 +378,7 @@ def visible_program_id_select():
     roles = ctx.get("roles") or []
     names = set(ctx.get("role_names") or [])
     stmt = select(m.Program.id)
-    if names.intersection({"admin", "quality"}):
+    if names.intersection(READ_ALL_ROLES):
         return stmt
 
     conditions = []
@@ -416,7 +426,7 @@ def visible_course_id_select():
     roles = ctx.get("roles") or []
     names = set(ctx.get("role_names") or [])
     stmt = select(m.Course.id)
-    if names.intersection({"admin", "quality"}):
+    if names.intersection(READ_ALL_ROLES):
         return stmt
 
     conditions = []
