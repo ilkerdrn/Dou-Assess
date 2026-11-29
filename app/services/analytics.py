@@ -3,8 +3,12 @@ from __future__ import annotations
 from collections import defaultdict
 from statistics import mean, median, pstdev
 from math import sqrt
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+import copy
+import time
+from threading import Lock
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
 
 from .. import models as m
 from .thresholds import active_threshold
@@ -87,13 +91,66 @@ def _reliability(questions: list[m.Question], exam_students: list[m.ExamStudent]
     return {"cronbach_alpha": round(alpha,4) if alpha is not None else None, "kr20": round(kr20,4) if kr20 is not None else None, "interpretation": interpretation}
 
 
+_ANALYTICS_CACHE: dict[int, tuple[float, tuple, dict]] = {}
+_ANALYTICS_LOCK = Lock()
+ANALYTICS_CACHE_TTL = 120.0
+ANALYTICS_CACHE_MAX = 64
+
+
+_FLIGHT_LOCKS: dict[int, Lock] = {}
+
+
+def _flight_lock(exam_id: int) -> Lock:
+    with _ANALYTICS_LOCK:
+        return _FLIGHT_LOCKS.setdefault(exam_id, Lock())
+
+
+def _analytics_signature(db: Session, exam_id: int) -> tuple:
+    """Verinin değişip değişmediğini ucuz toplamlarla anlar (cevap sayısı/toplam puan/son düzenleme, katılım, soru ve eşik sürümü)."""
+    r = db.execute(select(func.count(m.Response.id), func.max(m.Response.id), func.coalesce(func.sum(m.Response.awarded_points), 0.0), func.max(m.Response.graded_at))
+                   .join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id).where(m.ExamStudent.exam_id == exam_id)).one()
+    att = db.scalar(select(func.count(m.ExamStudent.id)).where(m.ExamStudent.exam_id == exam_id, m.ExamStudent.attendance_status == "attended"))
+    q = db.execute(select(func.count(m.Question.id), func.coalesce(func.sum(m.Question.points), 0.0)).where(m.Question.exam_id == exam_id)).one()
+    ex = db.get(m.Exam, exam_id)
+    th = db.execute(select(func.count(m.OutcomeThreshold.id), func.max(m.OutcomeThreshold.id))).one()
+    lo = db.execute(select(func.count(m.ExamLearningOutcome.id), func.max(m.ExamLearningOutcome.id), func.coalesce(func.sum(m.ExamLearningOutcome.target_percent), 0.0)).where(m.ExamLearningOutcome.exam_id == exam_id)).one()
+    mp = db.scalar(select(func.count(m.ExamOutcomeMapping.id)).join(m.ExamLearningOutcome, m.ExamLearningOutcome.id == m.ExamOutcomeMapping.exam_learning_outcome_id).where(m.ExamLearningOutcome.exam_id == exam_id))
+    return (r[0], r[1], round(float(r[2]), 4), str(r[3]), att, q[0], round(float(q[1]), 4), ex.status if ex else None, tuple(th), tuple(lo), mp)
+
+
 def exam_analytics(db: Session, exam_id: int) -> dict:
+    """Sınav analizi; veri değişmediği sürece kısa süre önbellekten döner (büyük sınıflarda CPU yükünü azaltır)."""
+    sig = _analytics_signature(db, exam_id)
+    now = time.monotonic()
+    with _ANALYTICS_LOCK:
+        hit = _ANALYTICS_CACHE.get(exam_id)
+        if hit and hit[1] == sig and now - hit[0] < ANALYTICS_CACHE_TTL:
+            return copy.deepcopy(hit[2])
+    with _flight_lock(exam_id):  # aynı sınav için eşzamanlı istekler tek hesaplamayı bekler (önbellek yığılmasını önler)
+        with _ANALYTICS_LOCK:
+            hit = _ANALYTICS_CACHE.get(exam_id)
+            if hit and hit[1] == sig and time.monotonic() - hit[0] < ANALYTICS_CACHE_TTL:
+                return copy.deepcopy(hit[2])
+        result = _exam_analytics_compute(db, exam_id)
+    with _ANALYTICS_LOCK:
+        if len(_ANALYTICS_CACHE) >= ANALYTICS_CACHE_MAX:
+            _ANALYTICS_CACHE.pop(min(_ANALYTICS_CACHE, key=lambda k: _ANALYTICS_CACHE[k][0]), None)
+        _ANALYTICS_CACHE[exam_id] = (now, sig, copy.deepcopy(result))
+    return result
+
+
+def clear_analytics_cache() -> None:
+    with _ANALYTICS_LOCK:
+        _ANALYTICS_CACHE.clear()
+
+
+def _exam_analytics_compute(db: Session, exam_id: int) -> dict:
     exam = db.get(m.Exam, exam_id)
     if not exam:
         raise ValueError("Sınav bulunamadı")
 
     questions = db.scalars(select(m.Question).where(m.Question.exam_id == exam_id).order_by(m.Question.order_no)).all()
-    exam_students = db.scalars(select(m.ExamStudent).where(m.ExamStudent.exam_id == exam_id, m.ExamStudent.attendance_status == "attended")).all()
+    exam_students = db.scalars(select(m.ExamStudent).options(selectinload(m.ExamStudent.student)).where(m.ExamStudent.exam_id == exam_id, m.ExamStudent.attendance_status == "attended")).all()
     responses = db.scalars(
         select(m.Response)
         .join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id)
