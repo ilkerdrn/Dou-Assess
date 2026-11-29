@@ -14,6 +14,7 @@ from urllib import error as urlerror, request as urlrequest
 
 from pydantic import BaseModel, Field
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, Request, Query
+from fastapi import Response as HttpResponse
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, exists, func, or_, select, text
@@ -2727,6 +2728,24 @@ def question_bank_workbook_template():
     return FileResponse(path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename="DOU-Assess-Soru-Havuzu-Sablonu.xlsx")
 
 
+@app.get("/api/question-bank/export.xlsx")
+def export_question_bank(course_id: int | None = None, program_id: int | None = None, include_inactive: bool = False, db: Session = Depends(get_db)):
+    """Yetkili olunan soru havuzunu Excel'e aktarır (içe aktarma şablonuyla aynı sütunlar; geri yüklenebilir)."""
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    visible = visible_course_ids(db)
+    stmt = (select(m.QuestionBank, m.Course, m.Program).join(m.Course, m.Course.id == m.QuestionBank.course_id)
+            .join(m.Program, m.Program.id == m.Course.program_id).options(selectinload(m.QuestionBank.learning_outcomes))
+            .where(m.QuestionBank.course_id.in_(visible or {-1})).order_by(m.Program.code, m.Course.code, m.QuestionBank.id))
+    if course_id: stmt = stmt.where(m.QuestionBank.course_id == course_id)
+    if program_id: stmt = stmt.where(m.Course.program_id == program_id)
+    if not include_inactive: stmt = stmt.where(m.QuestionBank.is_active.is_(True))
+    rows = db.execute(stmt).all()
+    from .services.question_bank_import import question_bank_export_bytes
+    audit(db, "export", "question_bank", None, {"rows": len(rows), "course_id": course_id, "program_id": program_id}); _commit(db)
+    return HttpResponse(question_bank_export_bytes(rows), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="DOU-Assess-Soru-Havuzu-Disa-Aktarim.xlsx"'})
+
+
 @app.post("/api/import/question-bank/validate")
 async def validate_question_bank_workbook(file: UploadFile = File(...), db: Session = Depends(get_db)):
     require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
@@ -4153,30 +4172,84 @@ def analytics(exam_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, str(exc))
 
 
+def _sync_psychometrics(db: Session, exam_id: int) -> int:
+    data = exam_analytics(db, exam_id)
+    exam_questions = {q.id: q for q in db.scalars(select(m.Question).where(m.Question.exam_id == exam_id)).all()}
+    updated = 0
+    for stat in data.get("question_analysis") or []:
+        q = exam_questions.get(stat.get("question_id"))
+        if not q or not q.bank_question_id: continue
+        bank = db.get(m.QuestionBank, q.bank_question_id)
+        if not bank: continue
+        bank.difficulty_index = round(float(stat.get("attainment_percent") or 0) / 100.0, 4)
+        bank.discrimination_index = stat.get("discrimination_index")
+        distractors = [x for x in (stat.get("distractors") or []) if not x.get("is_correct")]
+        bank.distractor_efficiency = round((sum(1 for x in distractors if float(x.get("percent") or 0) > 0) / len(distractors) * 100.0), 2) if distractors else None
+        bank.psychometric_sample_size = int(stat.get("sample_size") or 0)
+        flags = set(stat.get("quality_flags") or [])
+        if "negative_discrimination" in flags or "too_easy" in flags or "too_hard" in flags: bank.quality_status = "review"
+        elif "low_discrimination" in flags or "small_sample" in flags: bank.quality_status = "caution"
+        else: bank.quality_status = "good"
+        updated += 1
+    return updated
+
+
 @app.post("/api/exams/{exam_id}/psychometrics/sync")
 def sync_exam_psychometrics(exam_id: int, db: Session = Depends(get_db)):
     require_exam_access(db, exam_id, write=True)
-    try: data = exam_analytics(db, exam_id)
+    try: updated = _sync_psychometrics(db, exam_id)
     except ValueError as exc: raise HTTPException(404, str(exc))
-    exam_questions = {q.id:q for q in db.scalars(select(m.Question).where(m.Question.exam_id==exam_id)).all()}
-    updated=0
-    for stat in data.get("question_analysis") or []:
-        q=exam_questions.get(stat.get("question_id"))
-        if not q or not q.bank_question_id: continue
-        bank=db.get(m.QuestionBank,q.bank_question_id)
-        if not bank: continue
-        bank.difficulty_index=round(float(stat.get("attainment_percent") or 0)/100.0,4)
-        bank.discrimination_index=stat.get("discrimination_index")
-        distractors=[x for x in (stat.get("distractors") or []) if not x.get("is_correct")]
-        bank.distractor_efficiency=round((sum(1 for x in distractors if float(x.get("percent") or 0)>0)/len(distractors)*100.0),2) if distractors else None
-        bank.psychometric_sample_size=int(stat.get("sample_size") or 0)
-        flags=set(stat.get("quality_flags") or [])
-        if "negative_discrimination" in flags or "too_easy" in flags or "too_hard" in flags: bank.quality_status="review"
-        elif "low_discrimination" in flags or "small_sample" in flags: bank.quality_status="caution"
-        else: bank.quality_status="good"
-        updated+=1
-    audit(db,"psychometrics_sync","exam",exam_id,{"updated_bank_questions":updated});_commit(db)
-    return {"exam_id":exam_id,"updated_bank_questions":updated}
+    audit(db, "psychometrics_sync", "exam", exam_id, {"updated_bank_questions": updated}); _commit(db)
+    return {"exam_id": exam_id, "updated_bank_questions": updated}
+
+
+QUALITY_REASON_TR = {"negative": "Negatif ayırt edicilik (iyi öğrenciler daha çok yanlış yapıyor)", "low": "Düşük ayırt edicilik (< 0,20)", "easy": "Çok kolay (güçlük indeksi ≥ 0,90)",
+                     "hard": "Çok zor (güçlük indeksi ≤ 0,20)", "small": "Küçük örneklem (< 30 öğrenci)", "distractor": "Çeldirici verimsiz (yanlış şıkların çoğu hiç seçilmemiş)"}
+
+
+def _quality_reasons(q: "m.QuestionBank") -> list[str]:
+    out = []
+    d, di, n = q.difficulty_index, q.discrimination_index, int(q.psychometric_sample_size or 0)
+    if di is not None and di < 0: out.append(QUALITY_REASON_TR["negative"])
+    elif di is not None and di < 0.2: out.append(QUALITY_REASON_TR["low"])
+    if d is not None and d >= 0.9: out.append(QUALITY_REASON_TR["easy"])
+    if d is not None and d <= 0.2: out.append(QUALITY_REASON_TR["hard"])
+    if 0 < n < 30: out.append(QUALITY_REASON_TR["small"])
+    if q.distractor_efficiency is not None and q.distractor_efficiency < 50: out.append(QUALITY_REASON_TR["distractor"])
+    return out
+
+
+@app.get("/api/question-bank/quality-queue")
+def question_quality_queue(course_id: int | None = None, status: str = "", db: Session = Depends(get_db)):
+    """Sınav sonuçlarından hesaplanmış psikometriğe göre revizyon gerektiren soruların kuyruğu (review önce, sonra caution)."""
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    visible = visible_course_ids(db)
+    stmt = (select(m.QuestionBank, m.Course).join(m.Course, m.Course.id == m.QuestionBank.course_id)
+            .where(m.QuestionBank.course_id.in_(visible or {-1}), m.QuestionBank.is_active.is_(True), m.QuestionBank.review_status != "retired"))
+    stmt = stmt.where(m.QuestionBank.quality_status.in_([status] if status in ("review", "caution") else ["review", "caution"]))
+    if course_id: stmt = stmt.where(m.QuestionBank.course_id == course_id)
+    rows = db.execute(stmt.order_by(m.QuestionBank.id)).all()
+    items = [{"id": q.id, "course_code": c.code, "course_id": c.id, "text": q.text[:160], "question_type": q.question_type, "quality_status": q.quality_status,
+              "review_status": q.review_status, "difficulty_index": q.difficulty_index, "discrimination_index": q.discrimination_index,
+              "sample_size": int(q.psychometric_sample_size or 0), "usage_count": int(q.usage_count or 0), "reasons": _quality_reasons(q)} for q, c in rows]
+    items.sort(key=lambda x: (x["quality_status"] != "review", -x["usage_count"], x["id"]))
+    return {"total": len(items), "review": sum(1 for x in items if x["quality_status"] == "review"), "caution": sum(1 for x in items if x["quality_status"] == "caution"), "items": items}
+
+
+@app.post("/api/question-bank/quality-refresh")
+def question_quality_refresh(course_id: int | None = None, db: Session = Depends(get_db)):
+    """Yetkili olunan derslerdeki onaylı sınavların sonuçlarından soru psikometriğini toplu günceller (en fazla 50 sınav)."""
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    visible = visible_course_ids(db)
+    stmt = select(m.Exam.id).where(m.Exam.status == "approved", m.Exam.course_id.in_(visible or {-1}))
+    if course_id: stmt = stmt.where(m.Exam.course_id == course_id)
+    ids = db.scalars(stmt.order_by(m.Exam.id.desc()).limit(50)).all()
+    updated = 0
+    for eid in ids:
+        try: updated += _sync_psychometrics(db, eid)
+        except ValueError: continue
+    audit(db, "psychometrics_refresh", "question_bank", None, {"exams": len(ids), "updated_bank_questions": updated}); _commit(db)
+    return {"exams": len(ids), "updated_bank_questions": updated}
 
 
 @app.get("/api/exams/{exam_id}/students/{exam_student_id}/analytics")
