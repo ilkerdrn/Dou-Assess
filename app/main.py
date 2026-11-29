@@ -14,6 +14,7 @@ from urllib import error as urlerror, request as urlrequest
 
 from pydantic import BaseModel, Field
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, Request, Query
+from fastapi import Response as HttpResponse
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, exists, func, or_, select, text
@@ -2725,6 +2726,24 @@ def question_bank_workbook_template():
     if not path.exists():
         raise HTTPException(404, "Soru havuzu Excel şablonu bulunamadı")
     return FileResponse(path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename="DOU-Assess-Soru-Havuzu-Sablonu.xlsx")
+
+
+@app.get("/api/question-bank/export.xlsx")
+def export_question_bank(course_id: int | None = None, program_id: int | None = None, include_inactive: bool = False, db: Session = Depends(get_db)):
+    """Yetkili olunan soru havuzunu Excel'e aktarır (içe aktarma şablonuyla aynı sütunlar; geri yüklenebilir)."""
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    visible = visible_course_ids(db)
+    stmt = (select(m.QuestionBank, m.Course, m.Program).join(m.Course, m.Course.id == m.QuestionBank.course_id)
+            .join(m.Program, m.Program.id == m.Course.program_id).options(selectinload(m.QuestionBank.learning_outcomes))
+            .where(m.QuestionBank.course_id.in_(visible or {-1})).order_by(m.Program.code, m.Course.code, m.QuestionBank.id))
+    if course_id: stmt = stmt.where(m.QuestionBank.course_id == course_id)
+    if program_id: stmt = stmt.where(m.Course.program_id == program_id)
+    if not include_inactive: stmt = stmt.where(m.QuestionBank.is_active.is_(True))
+    rows = db.execute(stmt).all()
+    from .services.question_bank_import import question_bank_export_bytes
+    audit(db, "export", "question_bank", None, {"rows": len(rows), "course_id": course_id, "program_id": program_id}); _commit(db)
+    return HttpResponse(question_bank_export_bytes(rows), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="DOU-Assess-Soru-Havuzu-Disa-Aktarim.xlsx"'})
 
 
 @app.post("/api/import/question-bank/validate")

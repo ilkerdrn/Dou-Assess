@@ -169,3 +169,43 @@ def parse_question_bank_workbook(data: bytes) -> tuple[list[dict[str, Any]], lis
     if not rows and not errors:
         errors.append(f"{SHEET_NAME} sayfasında içe aktarılacak soru yok")
     return rows, [localize(e) for e in errors]
+
+
+def rubric_to_text(rubric: dict | None) -> str:
+    """parse_rubric ile uyumlu metin: 'Ölçüt | Puan | Açıklama | ÖÇ=Ö1,Ö2' satırları."""
+    out = []
+    for c in (rubric or {}).get("criteria") or []:
+        parts = [str(c.get("label", "")), f"{float(c.get('max_points') or 0):g}"]
+        if c.get("description"):
+            parts.append(str(c["description"]))
+        if c.get("outcome_codes"):
+            parts.append("ÖÇ=" + ",".join(str(x) for x in c["outcome_codes"]))
+        out.append(" | ".join(parts))
+    return "\n".join(out)
+
+
+def question_bank_export_bytes(rows: list[tuple]) -> bytes:
+    """rows: [(QuestionBank, Course, Program)] -> içe aktarmayla aynı sütunlu, Türkçe başlıklı Excel."""
+    import io
+    from openpyxl import Workbook
+    from .excel_tr import value_tr
+    cols = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
+    wb = Workbook(); ws = wb.active; ws.title = SHEET_NAME
+    ws.append([header_tr(c) for c in cols])
+    for q, course, program in rows:
+        choices = q.choices or {}
+        data = {
+            "program_code": program.code, "course_code": course.code, "academic_year": course.academic_year, "term": course.term,
+            "question_type": q.question_type, "question_text": q.text, "default_points": q.default_points,
+            "correct_answer": q.correct_answer or "", "answer_lines": q.answer_lines,
+            "learning_outcome_codes": ",".join(sorted(lo.code for lo in (q.learning_outcomes or []))) or (q.learning_outcome_code or ""),
+            "tags": ",".join(q.tags or []), "topic": q.topic, "unit": q.unit, "difficulty": q.difficulty, "bloom_level": q.bloom_level,
+            "author": q.author, "reviewer": q.reviewer, "rubric": rubric_to_text(q.rubric), "expected_answer": q.expected_answer or "",
+        }
+        for letter in "ABCDE":
+            data[f"choice_{letter}"] = choices.get(letter, "")
+        ws.append([value_tr(c, data.get(c, "")) for c in cols])
+    from .excel_tr import localize_workbook
+    localize_workbook(wb)
+    buf = io.BytesIO(); wb.save(buf)
+    return buf.getvalue()

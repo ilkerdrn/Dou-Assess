@@ -1418,6 +1418,7 @@ function resetBankEditor(){
   if(document.getElementById('bankLoSelect'))setSelectedValues(document.getElementById('bankLoSelect'),[]);syncBankOutcomePicker([]);
   document.getElementById('bankText').value='';document.getElementById('bankCorrect').value='A';document.getElementById('bankTags').value='';fillChoices('bank',null);syncBankTypeUI();
 }
+document.getElementById('bankExportDownload')?.addEventListener('click',async()=>{try{const course=document.getElementById('bankFilterCourse')?.value||'';await downloadApi('/api/question-bank/export.xlsx'+(course?`?course_id=${encodeURIComponent(course)}`:''),'DOU-Assess-Soru-Havuzu-Disa-Aktarim.xlsx');toast('Soru havuzu Excel olarak indirildi.');}catch(e){toast(e.message,'error');}});
 document.getElementById('bankTemplateDownload')?.addEventListener('click',async()=>{try{await downloadApi('/api/import/question-bank/template','DOU-Assess-Soru-Havuzu-Sablonu.xlsx');toast('Soru havuzu Excel şablonu indirildi.');}catch(e){toast(e.message,'error');}});
 document.getElementById('bankFocusImport')?.addEventListener('click',()=>{const card=document.getElementById('bankImportCard');card?.classList.remove('hidden');card?.scrollIntoView({behavior:'smooth',block:'start'});});
 document.getElementById('bankImportClose')?.addEventListener('click',()=>document.getElementById('bankImportCard')?.classList.add('hidden'));
