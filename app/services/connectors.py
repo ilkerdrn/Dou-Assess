@@ -90,3 +90,34 @@ def sync_canonical(db: Session, connector: AcademicConnector, teacher: CanonTeac
             if not db.scalar(select(m.Enrollment).where(m.Enrollment.course_id == course.id, m.Enrollment.student_id == student.id)):
                 db.add(m.Enrollment(course_id=course.id, student_id=student.id)); stats["enrollments"] += 1
     return stats
+
+
+def reconcile_canonical(db: Session, connector: AcademicConnector, teacher: CanonTeacher, teacher_ref: str, period_ref: str) -> dict:
+    """Uzlaştırma raporu (YAZMAZ): kaynak sistemdeki ders/öğrenci listesi ile DOU Assess kayıtlarını karşılaştırır.
+    missing_local = kaynakta var, bizde yok; extra_local = bizde kayıtlı ama kaynak listesinde yok (başka kaynaktan gelmiş olabilir)."""
+    period = connector.resolve_period(period_ref)
+    src = connector.source
+    courses, totals = [], {"remote_courses": 0, "courses_missing_local": 0, "remote_students": 0, "students_missing_local": 0, "enrollments_missing_local": 0, "enrollments_extra_local": 0}
+    for cc in connector.teacher_courses(teacher_ref, period_ref):
+        totals["remote_courses"] += 1
+        remote = {x.student_no for x in cc.students if x.student_no}
+        totals["remote_students"] += len(remote)
+        program = None
+        if cc.program_external_id:
+            program = db.scalar(select(m.Program).where(m.Program.external_source == src, m.Program.external_id == cc.program_external_id))
+        if not program and cc.program_code:
+            program = db.scalar(select(m.Program).where(m.Program.code == cc.program_code))
+        course = db.scalar(select(m.Course).where(m.Course.program_id == program.id, m.Course.code == cc.code, m.Course.academic_year == period.academic_year, m.Course.term == period.term)) if program else None
+        if not course:
+            totals["courses_missing_local"] += 1
+            courses.append({"code": cc.code, "name": cc.name, "status": "missing_local", "remote_students": len(remote), "missing_local": sorted(remote)[:200], "extra_local": []})
+            continue
+        local_rows = db.execute(select(m.Student.student_no).join(m.Enrollment, m.Enrollment.student_id == m.Student.id).where(m.Enrollment.course_id == course.id)).all()
+        local = {r[0] for r in local_rows}
+        known = {r[0] for r in db.execute(select(m.Student.student_no).where(m.Student.student_no.in_(list(remote) or [""]))).all()}
+        missing, extra = sorted(remote - local), sorted(local - remote)
+        totals["students_missing_local"] += len(remote - known); totals["enrollments_missing_local"] += len(missing); totals["enrollments_extra_local"] += len(extra)
+        courses.append({"code": cc.code, "name": cc.name, "status": "in_sync" if not missing and not extra else "differs", "remote_students": len(remote), "local_students": len(local),
+                        "missing_local": missing[:200], "extra_local": extra[:200]})
+    totals["in_sync"] = totals["courses_missing_local"] == 0 and totals["enrollments_missing_local"] == 0 and totals["enrollments_extra_local"] == 0
+    return {"source": src, "period": {"academic_year": period.academic_year, "term": period.term}, "totals": totals, "courses": courses}

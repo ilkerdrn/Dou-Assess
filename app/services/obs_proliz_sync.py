@@ -118,6 +118,12 @@ def sync_teacher_courses(db: Session, profile: TeacherProfile, donem_id: str, co
     return sync_canonical(db, connector or get_connector("proliz"), CanonTeacher(email=profile.eposta, display_name=profile.display_name), profile.tck, donem_id)
 
 
+def reconcile_teacher_courses(db: Session, profile: TeacherProfile, donem_id: str, connector=None) -> dict:
+    """Hocanın Proliz'deki ders/öğrenci listesi ile DOU Assess kayıtlarını karşılaştırır (hiçbir kayıt yazmaz)."""
+    from .connectors import reconcile_canonical
+    return reconcile_canonical(db, connector or get_connector("proliz"), CanonTeacher(email=profile.eposta, display_name=profile.display_name), profile.tck, donem_id)
+
+
 def provision_teacher_account(db: Session, profile: TeacherProfile) -> m.AppUser:
     """Mirrors app/main.py::_sync_instructor_users_internal for a single
     teacher: find-or-create the AppUser and an instructor role assignment."""
