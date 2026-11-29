@@ -15,7 +15,12 @@ Sınırlar: rakip ürünler **kullanılarak test edilmedi** (yalnız kaynak tara
 | B1 soru sürümleme | ✅ birleşti (#15) | migration 0048, `test_683` |
 | E5 yük testi + analiz önbelleği | ✅ birleşti (#16) | analytics p95 20,9 sn → 0,4 sn (`docs/ops/LOAD-TEST.md`) |
 | B2 soru havuzu dışa aktarma + Soru Kalitesi Merkezi | ✅ birleşti (#17) | `test_685`, `test_686` |
-| B12 Rapor Merkezi | 🟡 PR #18 açık | 17 rapor, yetkiye göre |
+| B12 Rapor Merkezi | ✅ birleşti (#18) | 17 rapor, yetkiye göre |
+| B3 çift puanlayıcı + uyum + hakem | ✅ birleşti (#19) | migration 0049, `test_687` |
+| B9 Rektörlük ve Ölçme Uzmanı rolleri + panolar | ✅ birleşti (#20) | migration 0050, `test_688` |
+| S1 akreditasyon başlatma sihirbazı | 🟡 PR #21 | `test_689` |
+| Uzlaştırma raporu (Connector katmanı) | 🟡 PR #22 | `test_690` |
+| Tasarım sistemi adım 1 (token katmanı) | 🟡 PR #23 | `test_691` |
 | A1 nginx IP izin listesi | ⏳ kullanıcı (sunucu) | `docs/ops/NGINX-IP-ALLOWLIST.md` |
 | A2 Proliz izni, C2/B10 (OBS bağımlı) | ⏳ BT | – |
 | A3 (kalan) hız sınırı pilotta, A5 geri yükleme tatbikatı | ⏳ | – |

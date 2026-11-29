@@ -12,8 +12,8 @@ Hedef akış: `Proliz OBS → DOU OBS Connector → DOU Core → DOU Assess`.
 |---|---|---|
 | Proliz REST istemcisi (`obs_proliz.py`) | 🧪 Kod var, **sahte sunucuyla testli**; canlıda sunucudan **çalışmıyor** | `test_671`, `test_672`; canlı curl'ler |
 | Öğretim elemanı girişi + ders/öğrenci senkronu (`obs_proliz_sync.py`) | 🧪 Kod var, testli; **canlıda hiç çalıştırılmadı** | testler |
-| DOU OBS Connector (ayrı servis) | ⛔ Yok — yalnız `ProlizConnector` sınıfı (uygulama içi) | kod |
-| DOU Core (ortak akademik veri) | ⛔ Yok — Assess kendi tablolarına doğrudan yazar | kod |
+| Connector katmanı | 🟡 **[DÜZELTME]** `app/services/connectors.py`: `AcademicConnector` protokolü, `Canon*` kanonik modelleri, `sync_canonical`, bağdaştırıcı kaydı; Proliz bunu uyguluyor. Ayrı bir **servis** değil, uygulama içi katman | kod |
+| DOU Core (ortak akademik veri) | ⛔ Ayrı Core yok — kanonik katman Assess tablolarına (`external_source/external_id`) yazar | kod |
 | Excel ile veri girişi (yedek yol) | ✅ Çalışıyor | `test_675` |
 
 ---
@@ -50,7 +50,7 @@ Hedef akış: `Proliz OBS → DOU OBS Connector → DOU Core → DOU Assess`.
 | Hata yönetimi | ✅ | `ObsLoginError` (401/403 mesajı), `ProlizError` → 502; başarısızlık `IntegrationSyncRun`'a yazılır |
 | Loglama / senkron geçmişi | ✅ | `IntegrationSyncRun` + denetim kaydı (`obs_login`, `obs_login_failed`); arayüzde son senkron zamanı |
 | Manuel senkronizasyon | ✅ | "OBS'den getir" (şifre yeniden istenir, saklanmaz) |
-| Veri tutarlılığı | ⛔ | Proliz ile Assess arasında **karşılaştırma/uzlaştırma raporu yok** |
+| Veri tutarlılığı | 🟡 | Uzlaştırma raporu **eklendi** (PR #22: `POST /api/integrations/obs/reconcile`, yazmadan karşılaştırır); canlıda Proliz erişimi gelince çalıştırılacak |
 | İlk yönetici | 🟡 | `BOOTSTRAP_ADMIN_EMAILS` Proliz EPOSTA ile **birebir** eşleşmeli; gerçek eşleşme doğrulanmadı |
 | Not geri yazma | 🟡 | `OBS_RESULTS_ENDPOINT/TOKEN` anahtarları sunucu ayar dosyasında var (değerlerin dolu/geçerli olduğu doğrulanmadı); varsayılan **salt-okunur mod**, geri yazma kapalı (`writeback_enabled:false`) |
 
