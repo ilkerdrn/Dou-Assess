@@ -478,6 +478,68 @@ def applications(program_id: int, academic_year: str | None = None, db: Session 
     return [model_dict(x) for x in db.scalars(stmt.order_by(m.AccreditationApplication.id.desc())).all()]
 
 
+class AccreditationWizardStart(AccreditationApplicationCreate):
+    seed_evidence_tasks: bool = True
+    evidence_owner: str = ""
+    max_tasks: int = Field(default=20, ge=0, le=60)
+
+
+@router.get("/api/compliance/wizard/preview")
+def accreditation_wizard_preview(program_id: int, framework_profile_id: int, academic_year: str, application_type: str = "general", db: Session = Depends(get_db)):
+    """Sihirbaz 3. adım: seçilen program + çerçeve için mevcut hazırlık, eksik kanıtlar ve mükerrer başvuru uyarısı (kayıt oluşturmaz)."""
+    prog = _program(db, program_id, write=False)
+    fw = db.get(m.QualityFrameworkProfile, framework_profile_id) or (seed_builtin_frameworks(db) and db.get(m.QualityFrameworkProfile, framework_profile_id))
+    if not fw: raise HTTPException(404, "Akreditasyon çerçevesi bulunamadı")
+    from .services.quality360 import accreditation_evidence_readiness
+    try: ready = accreditation_evidence_readiness(db, program_id, academic_year, framework_profile_id)
+    except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+    existing = db.scalars(select(m.AccreditationApplication).where(m.AccreditationApplication.program_id == program_id,
+        m.AccreditationApplication.framework_profile_id == framework_profile_id).order_by(m.AccreditationApplication.id.desc())).all()
+    active = [x for x in existing if x.status == "active" and x.stage != "closed"]
+    today = date.today()
+    gaps = [{"criterion_code": g.get("criterion_code"), "title": g.get("subcriterion_title") or g.get("criterion_name"), "missing_evidence": list(g.get("missing_evidence") or [])}
+            for g in (ready.get("priority_gaps") or []) if g.get("missing_evidence")]
+    return {"program": {"id": prog.id, "code": prog.code, "name": prog.name}, "framework": {"id": fw.id, "family": fw.framework_family, "version": fw.version, "title": getattr(fw, "title", "") or f"{fw.framework_family} {fw.version}"},
+            "readiness_percent": ready.get("visit_readiness_percent"), "readiness_label": ready.get("visit_readiness_label"), "gap_count": len(gaps), "gaps": gaps[:20],
+            "existing_applications": [{"id": x.id, "academic_year": x.academic_year, "application_type": x.application_type, "stage": x.stage, "status": x.status} for x in existing[:6]],
+            "duplicate_warning": bool(any(x.academic_year == academic_year and x.application_type == application_type for x in active)),
+            "suggested_dates": {"self_evaluation_due": (today + timedelta(days=60)).isoformat(), "correction_due": (today + timedelta(days=100)).isoformat(), "visit_date": (today + timedelta(days=150)).isoformat()}}
+
+
+@router.post("/api/compliance/wizard/start", status_code=201)
+def accreditation_wizard_start(body: AccreditationWizardStart, db: Session = Depends(get_db)):
+    """Başvuruyu oluşturur (mevcut doğrulamalarla), kilometre taşlarını takvime yazar ve eksik kanıtlar için sorumlulu görevler üretir."""
+    dup = db.scalar(select(m.AccreditationApplication.id).where(m.AccreditationApplication.program_id == body.program_id, m.AccreditationApplication.framework_profile_id == body.framework_profile_id,
+                    m.AccreditationApplication.academic_year == body.academic_year, m.AccreditationApplication.application_type == body.application_type).limit(1))
+    if dup: raise HTTPException(409, "Bu program, çerçeve, akademik yıl ve başvuru türü için başvuru zaten var; mevcut başvuruyu açın.")
+    base = AccreditationApplicationCreate(**body.model_dump(exclude={"seed_evidence_tasks", "evidence_owner", "max_tasks"}))
+    created = application_create(base, db)  # aynı doğrulama ve çerçeve dondurma
+    app_id = created["id"]; today = date.today(); owner = body.owner or ""
+    milestones = []
+    def add_event(title, start, due, etype, **kw):
+        ev = m.QualityCalendarEvent(program_id=body.program_id, academic_year=body.academic_year, event_type=etype, title=title[:255], start_date=start, due_date=due, owner=kw.get("owner", owner),
+                                    criterion_code=kw.get("criterion_code", ""), evidence_required=kw.get("evidence_required", ""), related_entity_type="accreditation_application", related_entity_id=app_id, status="planned")
+        db.add(ev); return ev
+    if body.self_evaluation_due: milestones.append(add_event("Öz değerlendirme raporu teslimi", today, body.self_evaluation_due, "evidence_deadline"))
+    if body.correction_due: milestones.append(add_event("Düzeltme/yanıt teslimi", today, body.correction_due, "evidence_deadline"))
+    if body.visit_date and body.evaluation_mode == "site_visit": milestones.append(add_event("Değerlendirme ziyareti", body.visit_date, body.visit_date, "audit"))
+    tasks = 0
+    if body.seed_evidence_tasks and body.max_tasks:
+        from .services.quality360 import accreditation_evidence_readiness
+        try: gaps = accreditation_evidence_readiness(db, body.program_id, body.academic_year, body.framework_profile_id).get("priority_gaps") or []
+        except ValueError: gaps = []
+        due = min([d for d in [(body.self_evaluation_due - timedelta(days=14)) if body.self_evaluation_due else None, today + timedelta(days=30)] if d])
+        for g in gaps:
+            if tasks >= body.max_tasks: break
+            missing = list(g.get("missing_evidence") or [])
+            if not missing: continue
+            add_event(f"Kanıt topla · {g.get('criterion_code')} {g.get('subcriterion_title') or ''}".strip(), today, max(due, today), "evidence_deadline", owner=body.evidence_owner or owner,
+                      criterion_code=str(g.get("criterion_code") or ""), evidence_required="; ".join(str(x) for x in missing)[:3900]); tasks += 1
+    _audit(db, "accreditation_wizard_start", "accreditation_application", app_id, {"milestones": len(milestones), "evidence_tasks": tasks}); _commit(db)
+    return {"application": created, "milestones": len(milestones), "evidence_tasks": tasks,
+            "next_steps": ["Kalite 360 → Uyum Merkezi'nden ölçüt ve kanıt eşlemesini gözden geçirin", "Kalite takviminde kanıt görevlerinin sorumlularını doğrulayın", "Kanıt Merkezi'ne belgeleri yükleyin"]}
+
+
 @router.post("/api/compliance/applications", status_code=201)
 def application_create(body: AccreditationApplicationCreate, db: Session = Depends(get_db)):
     _program(db, body.program_id)
