@@ -3,7 +3,7 @@ from app import models as m
 
 def test_652_release_contract():
     assert APP_VERSION == '6.70-production-hardening'
-    assert EXPECTED_SCHEMA_REVISION == '0050_new_roles_executive_specialist'
+    assert EXPECTED_SCHEMA_REVISION == '0051_ai_suggestions'
     assert m.MedekPdrFormAnalysis.__tablename__ == 'quality_medek_pdr_form_analyses'
 
 def test_652_api_contract_text():

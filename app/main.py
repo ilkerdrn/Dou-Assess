@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -26,7 +27,7 @@ from .config import settings
 from .release import APP_VERSION, EXPECTED_SCHEMA_REVISION, build_metadata
 # Historical release-contract tests search source text; runtime truth remains RELEASE.env.
 # APP_VERSION = "6.70-production-hardening"
-# EXPECTED_SCHEMA_REVISION = "0050_new_roles_executive_specialist"
+# EXPECTED_SCHEMA_REVISION = "0051_ai_suggestions"
 # EXPECTED_SCHEMA_REVISION = "0042_performance_production_hardening"
 # EXPECTED_SCHEMA_REVISION = "0039_evidence_integrity_security"
 from .db import engine, get_db, SessionLocal
@@ -1178,6 +1179,127 @@ def dashboard(db: Session = Depends(get_db)):
         "open_reviews": int(open_reviews), "open_improvements": int(open_actions), "official_exams": int(official_exams),
         "feedback_open": int(feedback_open), "roles": list(current_user().get("role_names") or []),
     }
+
+
+AI_DISCLAIMER = "Bu öneriler yerel kural/istatistik tabanlıdır (dış servise veri gitmez). Kabul edene kadar hiçbir veri değişmez; karar sizindir."
+
+
+def _ai_writable_courses(db: Session, course_id: int | None) -> list["m.Course"]:
+    from .authz import can_access_course
+    if course_id:
+        course = require_course_access(db, course_id, write=True)
+        return [course]
+    courses = db.scalars(select(m.Course).where(m.Course.id.in_(visible_course_ids(db) or {-1}))).all()
+    return [c for c in courses if can_access_course(db, c, write=True)]
+
+
+@app.post("/api/ai-assistant/bloom/scan")
+def ai_bloom_scan(course_id: int | None = None, db: Session = Depends(get_db)):
+    """Soru havuzundaki soru metinlerinden Bloom düzeyi ÖNERİSİ üretir (mevcut düzeyden farklıysa, güven ≥ 0,60)."""
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    from .services.ai_assist import suggest_bloom, BLOOM_TR
+    created = scanned = 0
+    for course in _ai_writable_courses(db, course_id):
+        for q in db.scalars(select(m.QuestionBank).where(m.QuestionBank.course_id == course.id, m.QuestionBank.is_active.is_(True), m.QuestionBank.review_status != "retired").limit(500)).all():
+            scanned += 1
+            level, conf, hits = suggest_bloom(q.text)
+            if not level or level == q.bloom_level or conf < 0.6: continue
+            dup = db.scalar(select(m.AiSuggestion.id).where(m.AiSuggestion.kind == "bloom", m.AiSuggestion.entity_id == q.id, m.AiSuggestion.proposed["bloom_level"].as_string() == level,
+                            m.AiSuggestion.status.in_(["proposed", "rejected"])).limit(1))
+            if dup: continue
+            db.add(m.AiSuggestion(kind="bloom", entity_type="question_bank", entity_id=q.id, course_id=course.id, proposed={"bloom_level": level, "from": q.bloom_level},
+                                  rationale=f"Soru metninde '{', '.join(hits)}' ifadesi var → {BLOOM_TR[level]} düzeyi.", confidence=conf))
+            created += 1
+    audit(db, "ai_scan", "question_bank", None, {"kind": "bloom", "scanned": scanned, "created": created}); _commit(db)
+    return {"scanned": scanned, "created": created, "disclaimer": AI_DISCLAIMER}
+
+
+@app.post("/api/ai-assistant/outcomes/scan")
+def ai_outcome_scan(course_id: int | None = None, db: Session = Depends(get_db)):
+    """Öğrenim Çıktısı bağlantısı olmayan sorular için, soru metni ile çıktı açıklamaları arasındaki örtüşmeye göre eşleme ÖNERİSİ üretir."""
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin")
+    from .services.ai_assist import suggest_outcomes
+    created = scanned = 0
+    for course in _ai_writable_courses(db, course_id):
+        los = [{"id": lo.id, "code": lo.code, "description": lo.description} for lo in db.scalars(select(m.LearningOutcome).where(m.LearningOutcome.course_id == course.id, m.LearningOutcome.is_active.is_(True))).all()]
+        if not los: continue
+        for q in db.scalars(select(m.QuestionBank).options(selectinload(m.QuestionBank.learning_outcomes)).where(m.QuestionBank.course_id == course.id, m.QuestionBank.is_active.is_(True), m.QuestionBank.review_status != "retired").limit(500)).all():
+            if q.learning_outcomes: continue
+            scanned += 1
+            sug = suggest_outcomes(q.text, los)
+            if not sug: continue
+            if db.scalar(select(m.AiSuggestion.id).where(m.AiSuggestion.kind == "outcomes", m.AiSuggestion.entity_id == q.id, m.AiSuggestion.status.in_(["proposed", "rejected"])).limit(1)): continue
+            db.add(m.AiSuggestion(kind="outcomes", entity_type="question_bank", entity_id=q.id, course_id=course.id, proposed={"codes": [x["code"] for x in sug], "details": sug},
+                                  rationale="Ortak terimler: " + "; ".join(f"{x['code']}: {', '.join(x['shared_terms'])}" for x in sug), confidence=round(sug[0]["score"], 2)))
+            created += 1
+    audit(db, "ai_scan", "question_bank", None, {"kind": "outcomes", "scanned": scanned, "created": created}); _commit(db)
+    return {"scanned": scanned, "created": created, "disclaimer": AI_DISCLAIMER}
+
+
+@app.get("/api/ai-assistant/suggestions")
+def ai_suggestions(status: str = "proposed", kind: str = "", course_id: int | None = None, db: Session = Depends(get_db)):
+    require_roles("admin", "instructor", "program_head", "department_head", "faculty_admin", "quality", "assessment_specialist", "executive")
+    visible = visible_course_ids(db) or {-1}
+    stmt = select(m.AiSuggestion).where(m.AiSuggestion.course_id.in_(visible))
+    if status in ("proposed", "accepted", "rejected"): stmt = stmt.where(m.AiSuggestion.status == status)
+    if kind: stmt = stmt.where(m.AiSuggestion.kind == kind)
+    if course_id: stmt = stmt.where(m.AiSuggestion.course_id == course_id)
+    rows = db.scalars(stmt.order_by(m.AiSuggestion.id.desc()).limit(300)).all()
+    qs = {q.id: q for q in db.scalars(select(m.QuestionBank).options(selectinload(m.QuestionBank.learning_outcomes)).where(m.QuestionBank.id.in_([r.entity_id for r in rows if r.entity_type == "question_bank"] or [-1]))).all()}
+    courses = {c.id: c for c in db.scalars(select(m.Course).where(m.Course.id.in_([r.course_id for r in rows if r.course_id] or [-1]))).all()}
+    return {"disclaimer": AI_DISCLAIMER, "items": [{"id": r.id, "kind": r.kind, "status": r.status, "confidence": r.confidence, "rationale": r.rationale, "proposed": r.proposed, "source": r.source,
+            "course_code": courses[r.course_id].code if r.course_id in courses else "", "question_text": (qs[r.entity_id].text[:200] if r.entity_id in qs else ""),
+            "current": ({"bloom_level": qs[r.entity_id].bloom_level, "outcomes": sorted(lo.code for lo in qs[r.entity_id].learning_outcomes)} if r.entity_id in qs else {}),
+            "decided_by": r.decided_by, "decided_at": r.decided_at.isoformat() if r.decided_at else None, "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
+
+
+class AiDecision(BaseModel):
+    decision: Literal["accept", "reject"]
+    note: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/ai-assistant/suggestions/{suggestion_id}/decide")
+def ai_suggestion_decide(suggestion_id: int, data: AiDecision, db: Session = Depends(get_db)):
+    """İnsan kararı: kabul edilirse öneri uygulanır (soru sürümü saklanarak), reddedilirse hiçbir veri değişmez. Karar kaydı değiştirilemez."""
+    sug = db.get(m.AiSuggestion, suggestion_id)
+    if not sug: raise HTTPException(404, "Öneri bulunamadı")
+    if sug.status != "proposed": raise HTTPException(409, "Bu öneri için karar zaten verildi")
+    require_course_access(db, sug.course_id, write=True)
+    if data.decision == "accept":
+        obj = db.scalar(select(m.QuestionBank).options(selectinload(m.QuestionBank.learning_outcomes)).where(m.QuestionBank.id == sug.entity_id))
+        if not obj: raise HTTPException(404, "Soru bulunamadı")
+        _snapshot_bank_version(db, obj, "ai-suggestion")
+        obj.version_no = int(obj.version_no or 1) + 1
+        if sug.kind == "bloom":
+            obj.bloom_level = sug.proposed["bloom_level"]
+        elif sug.kind == "outcomes":
+            codes = list(sug.proposed.get("codes") or [])
+            db.flush(); _set_bank_outcomes(db, obj, _resolve_course_outcomes(db, obj.course_id, codes)); obj.learning_outcome_code = codes[0] if codes else None
+        else:
+            raise HTTPException(422, "Bilinmeyen öneri türü")
+    sug.status = "accepted" if data.decision == "accept" else "rejected"
+    sug.decided_by = current_user().get("email") or "system"; sug.decided_at = datetime.now(timezone.utc); sug.decision_note = data.note
+    audit(db, "ai_suggestion_" + sug.status, "ai_suggestion", sug.id, {"kind": sug.kind, "entity_id": sug.entity_id, "proposed": sug.proposed}); _commit(db)
+    return {"id": sug.id, "status": sug.status}
+
+
+@app.get("/api/exams/{exam_id}/anomalies")
+def exam_anomalies(exam_id: int, min_identical: int = 5, db: Session = Depends(get_db)):
+    """Aynı yanlış cevapları çok soruda veren öğrenci çiftleri (çoktan seçmeli). SUÇLAMA DEĞİL: yalnızca insan incelemesi için sinyal."""
+    require_exam_access(db, exam_id, write=False)
+    from .services.ai_assist import answer_pattern_anomalies
+    qs = {q.id: q for q in db.scalars(select(m.Question).where(m.Question.exam_id == exam_id, m.Question.question_type == "mcq")).all()}
+    correct = {qid: (q.correct_answer or "") for qid, q in qs.items() if q.correct_answer}
+    rows = db.execute(select(m.Response.question_id, m.Response.answer_text, m.Student.student_no, m.Student.full_name).join(m.ExamStudent, m.ExamStudent.id == m.Response.exam_student_id)
+                      .join(m.Student, m.Student.id == m.ExamStudent.student_id).where(m.ExamStudent.exam_id == exam_id, m.Response.question_id.in_(list(correct) or [-1]))).all()
+    answers: dict[str, dict[int, str]] = {}; names: dict[str, str] = {}
+    for qid, ans, no, name in rows:
+        answers.setdefault(no, {})[qid] = (ans or "").strip(); names[no] = name
+    pairs = answer_pattern_anomalies(answers, correct, min_identical_wrong=max(3, min(int(min_identical), 20)))
+    order = {qid: q.order_no for qid, q in qs.items()}
+    return {"exam_id": exam_id, "students": len(answers), "questions": len(correct), "min_identical": max(3, min(int(min_identical), 20)),
+            "pairs": [{**p, "name_a": names[p["student_a"]], "name_b": names[p["student_b"]], "question_numbers": sorted(order[q] for q in p["questions"] if q in order)} for p in pairs],
+            "disclaimer": "Bu bir suçlama değildir; benzer yanlış cevap örüntüsü yalnızca insan incelemesi için bir sinyaldir. Tek başına kanıt sayılmaz."}
 
 
 @app.get("/api/dashboards/assessment")

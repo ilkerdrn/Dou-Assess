@@ -697,6 +697,26 @@ class ResponseSecondScore(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class AiSuggestion(Base):
+    """Yerel kural tabanlı (ya da isteğe bağlı AI) ÖNERİ. Kabul edilene kadar hiçbir akademik veri değişmez; karar ayrı alanlarda tutulur."""
+    __tablename__ = "ai_suggestions"
+    __table_args__ = (CheckConstraint("status IN ('proposed','accepted','rejected')", name="ck_ai_suggestion_status"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    course_id: Mapped[Optional[int]] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True)
+    proposed: Mapped[dict] = mapped_column(JSON, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    source: Mapped[str] = mapped_column(String(32), default="local-rules", nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="proposed", nullable=False, index=True)
+    decided_by: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class AssessmentBlueprint(Base):
     __tablename__ = "assessment_blueprints"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

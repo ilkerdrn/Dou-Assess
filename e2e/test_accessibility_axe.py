@@ -42,7 +42,7 @@ def _wait_ready(base_url: str, timeout: float = 25.0) -> None:
 AXE = (Path(__file__).resolve().parent / "vendor" / "axe.min.js").read_text(encoding="utf-8")
 PAGES = ["dashboard", "programanalytics", "outcomes", "curriculummap", "courses", "exams", "bank", "scan", "analytics",
          "courseanalytics", "studentcards", "evidencehub", "programreview", "quality360", "acceptance", "institutionalreadiness",
-         "assessmentassurance", "assessmentmeasures", "surveys", "feedback", "security", "users", "import", "data", "mycourses", "grade", "print", "reports"]
+         "assessmentassurance", "assessmentmeasures", "surveys", "feedback", "security", "users", "import", "data", "mycourses", "grade", "print", "reports", "aiassistant"]
 RUN = "async () => { const x = await axe.run(document, {runOnly:{type:'tag', values:['wcag2a','wcag2aa','wcag21aa','wcag22aa']}}); return x.violations.map(v => v.id + ' x' + v.nodes.length); }"
 
 
