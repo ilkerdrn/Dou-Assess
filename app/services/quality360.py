@@ -2993,7 +2993,8 @@ def _bool_value(value: Any, default: bool = False) -> bool:
 
 def _program_from_row(db: Session, row: dict[str, Any]) -> m.Program | None:
     code = str(row.get("program_code") or "").strip()
-    return db.scalar(select(m.Program).where(m.Program.code == code)) if code else None
+    from ..authz import org_filter
+    return db.scalar(select(m.Program).where(m.Program.code == code, org_filter(m.Program.organization_id))) if code else None
 
 
 QUALITY_EXCEL_KINDS = {"curriculum", "stakeholders", "graduates", "faculty", "infrastructure", "quality_cycles", "governance"}

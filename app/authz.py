@@ -56,6 +56,7 @@ def user_context(db: Session, user: m.AppUser) -> dict[str, Any]:
         "display_name": user.display_name,
         "external_object_id": user.external_object_id,
         "tenant_id": user.tenant_id,
+        "organization_id": user.organization_id,
         "auth_source": user.auth_source,
         "is_active": user.is_active,
         "roles": [_role_out(r) for r in roles],
@@ -76,6 +77,21 @@ def current_user() -> dict[str, Any]:
     if not ctx:
         raise HTTPException(401, "Kullanıcı bağlamı bulunamadı")
     return ctx
+
+
+def current_org_id() -> int | None:
+    """Oturumdaki kullanıcının kurumu; None = varsayılan kurum (mevcut tek-kurumlu kurulum)."""
+    return current_user().get("organization_id") or None
+
+
+def org_filter(column):
+    """SQL: kaydın kurumu, oturumdaki kullanıcının kurumuyla aynı mı (NULL = varsayılan kurum)."""
+    org = current_org_id()
+    return column.is_(None) if org is None else column == org
+
+
+def program_in_my_org(program: m.Program | None) -> bool:
+    return bool(program) and (program.organization_id or None) == current_org_id()
 
 
 def has_role(*roles: str) -> bool:
@@ -252,6 +268,8 @@ def _assignment_matches_program(a: dict[str, Any], program: m.Program) -> bool:
 
 
 def can_access_program(db: Session, program: m.Program, *, write: bool = False, accreditation: bool = False) -> bool:
+    if not program_in_my_org(program):
+        return False  # kurumlar arası erişim hiçbir rolde (admin dâhil) yoktur
     ctx = current_user()
     roles = ctx.get("roles") or []
     names = set(ctx.get("role_names") or [])
@@ -281,6 +299,8 @@ def can_access_program(db: Session, program: m.Program, *, write: bool = False, 
 
 
 def can_access_course(db: Session, course: m.Course, *, write: bool = False, accreditation: bool = False) -> bool:
+    if not program_in_my_org(db.get(m.Program, course.program_id)):
+        return False
     ctx = current_user()
     names = set(ctx.get("role_names") or [])
     if "admin" in names:
@@ -302,6 +322,9 @@ def can_access_course(db: Session, course: m.Course, *, write: bool = False, acc
 
 
 def can_access_exam(db: Session, exam: m.Exam, *, write: bool = False, accreditation: bool = False) -> bool:
+    c0 = db.get(m.Course, exam.course_id)
+    if not c0 or not program_in_my_org(db.get(m.Program, c0.program_id)):
+        return False
     if "assessment_specialist" in set(current_user().get("role_names") or []):
         return True  # ölçme uzmanı: tüm sınavlarda okuma ve puanlama/kalibrasyon yazması (program/ders yönetimi yazması yok)
     course = db.get(m.Course, exam.course_id)
@@ -368,7 +391,7 @@ def _scope_eq(column, value: str):
     return func.lower(column) == str(value or "").strip().lower()
 
 
-def visible_program_id_select():
+def _visible_program_id_select_raw():
     """Return a SQL select containing program ids visible to the current user.
 
     6.70 replaces the previous N+1/Python filtering implementation.  The role
@@ -420,7 +443,7 @@ def visible_program_id_select():
     return stmt.where(or_(*conditions)) if conditions else stmt.where(false())
 
 
-def visible_course_id_select():
+def _visible_course_id_select_raw():
     """Return a SQL select containing course ids visible to the current user."""
     ctx = current_user()
     roles = ctx.get("roles") or []
@@ -463,6 +486,16 @@ def visible_course_id_select():
     if assigned:
         conditions.append(m.Course.id.in_(assigned))
     return stmt.where(or_(*conditions)) if conditions else stmt.where(false())
+
+
+def visible_program_id_select():
+    """Görünür program kimlikleri; her zaman oturumdaki kurumla sınırlıdır."""
+    return _visible_program_id_select_raw().where(org_filter(m.Program.organization_id))
+
+
+def visible_course_id_select():
+    """Görünür ders kimlikleri; programı oturumdaki kurumda olmayan dersler hiçbir rolde görünmez."""
+    return _visible_course_id_select_raw().where(m.Course.program_id.in_(select(m.Program.id).where(org_filter(m.Program.organization_id))))
 
 
 def visible_program_ids(db: Session) -> set[int]:
@@ -553,6 +586,8 @@ def require_student_access(db: Session, student_id: int, *, write: bool = False)
         raise HTTPException(404, "Öğrenci bulunamadı")
     ctx = current_user()
     names = set(ctx.get("role_names") or [])
+    if not program_in_my_org(db.get(m.Program, student.program_id)):
+        raise HTTPException(404, "Öğrenci bulunamadı")
     if "admin" in names or ("quality" in names and not write):
         return student
     program = db.get(m.Program, student.program_id)

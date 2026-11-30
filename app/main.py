@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -27,7 +27,7 @@ from .config import settings
 from .release import APP_VERSION, EXPECTED_SCHEMA_REVISION, build_metadata
 # Historical release-contract tests search source text; runtime truth remains RELEASE.env.
 # APP_VERSION = "6.70-production-hardening"
-# EXPECTED_SCHEMA_REVISION = "0051_ai_suggestions"
+# EXPECTED_SCHEMA_REVISION = "0052_organizations"
 # EXPECTED_SCHEMA_REVISION = "0042_performance_production_hardening"
 # EXPECTED_SCHEMA_REVISION = "0039_evidence_integrity_security"
 from .db import engine, get_db, SessionLocal
@@ -81,6 +81,7 @@ from .security import (
     validate_image_payload, validate_pdf_payload, verify_stored_file,
 )
 from .authz import (
+    current_org_id, org_filter, program_in_my_org,
     ROLE_LABELS, VALID_ROLES, auth_config, can_access_course, can_access_program, can_manage_accreditation_program,
     current_user, has_role, require_course_access, require_exam_access, require_program_access, require_roles,
     require_student_access, require_course_management, resolve_request_user, reset_current_user, set_current_user, visible_course_ids, visible_program_ids,
@@ -197,6 +198,11 @@ def _auth_error_payload(exc: HTTPException) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"error": {"code": f"HTTP_{exc.status_code}", "message": detail, "details": details}})
 
 
+# Kuruma bağlı (varsayılan kurum dışı) kullanıcıların erişemediği platform düzeyi uçlar: güvenlik/sistem/entegrasyon/işletim ve kurum yönetimi (denetim kaydı kuruma göre süzülür).
+_PLATFORM_ONLY_PATHS = ("/api/security/", "/api/system/", "/api/integrations/", "/api/operations/", "/api/pilot/", "/api/production-acceptance",
+                        "/api/institution-settings", "/api/feedback", "/api/privacy/", "/api/organizations", "/api/archive/", "/api/ai-scoring/")
+
+
 @app.middleware("http")
 async def identity_context_middleware(request: Request, call_next):
     path = request.url.path
@@ -205,6 +211,13 @@ async def identity_context_middleware(request: Request, call_next):
     try:
         with SessionLocal() as db:
             ctx = resolve_request_user(db, request)
+        if ctx.get("organization_id") and any(path == pp or path.startswith(pp.rstrip("/") + "/") or (pp.endswith("/") and path.startswith(pp)) for pp in _PLATFORM_ONLY_PATHS):
+            return JSONResponse(status_code=403, content={"error": {"code": "HTTP_403", "message": "Bu işlem platform (varsayılan kurum) yöneticisine aittir.", "details": []}})
+        if ctx.get("organization_id"):
+            with SessionLocal() as _odb:
+                _org = _odb.get(m.Organization, ctx["organization_id"])
+            if not _org or not _org.is_active:
+                return JSONResponse(status_code=403, content={"error": {"code": "HTTP_403", "message": "Kurum hesabı pasif.", "details": []}})
         if request.method in ("GET", "HEAD") and set(ctx.get("role_names") or []).intersection({"executive", "assessment_specialist"}):
             # Salt-okunur okuma: rektörlük ve ölçme uzmanı, kalite okuma uçlarına (panolar, raporlar) yalnızca GET ile erişir.
             ctx = {**ctx, "real_role_names": list(ctx.get("role_names") or []), "role_names": sorted(set(ctx.get("role_names") or []) | {"quality"})}
@@ -892,10 +905,63 @@ def pilot_users(db: Session = Depends(get_db)):
     return [{"id": x.id, "email": x.email, "display_name": x.display_name, "auth_source": x.auth_source} for x in rows]
 
 
+class OrganizationCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=2, max_length=255)
+
+
+class OrganizationAdminCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    display_name: str = Field(min_length=2, max_length=255)
+
+
+@app.get("/api/organizations")
+def organizations(db: Session = Depends(get_db)):
+    """Platform (varsayılan kurum) yöneticisi: kurumları listeler."""
+    require_roles("admin")
+    rows = db.scalars(select(m.Organization).order_by(m.Organization.id)).all()
+    counts = dict(db.execute(select(m.Program.organization_id, func.count(m.Program.id)).group_by(m.Program.organization_id)).all())
+    return [{"id": x.id, "code": x.code, "name": x.name, "is_active": x.is_active, "programs": int(counts.get(x.id, 0))} for x in rows]
+
+
+@app.post("/api/organizations", status_code=201)
+def create_organization(data: OrganizationCreate, db: Session = Depends(get_db)):
+    require_roles("admin")
+    if db.scalar(select(m.Organization.id).where(func.lower(m.Organization.code) == data.code.lower())): raise HTTPException(409, "Bu kurum kodu zaten var")
+    org = m.Organization(code=data.code.strip(), name=data.name.strip()); db.add(org); db.flush()
+    audit(db, "create", "organization", org.id, {"code": org.code}); _commit(db)
+    return {"id": org.id, "code": org.code, "name": org.name, "is_active": org.is_active}
+
+
+@app.post("/api/organizations/{org_id}/admins", status_code=201)
+def create_organization_admin(org_id: int, data: OrganizationAdminCreate, db: Session = Depends(get_db)):
+    """Kurumun ilk yöneticisini oluşturur (yalnızca o kurumun verisini yönetir)."""
+    require_roles("admin")
+    org = db.get(m.Organization, org_id)
+    if not org: raise HTTPException(404, "Kurum bulunamadı")
+    email = data.email.strip().lower()
+    if db.scalar(select(m.AppUser).where(m.AppUser.email == email)): raise HTTPException(409, "Bu e-posta ile kullanıcı zaten mevcut")
+    user = m.AppUser(email=email, display_name=data.display_name.strip(), auth_source="obs" if settings.auth_provider == "obs" else "pilot", is_active=True, organization_id=org.id)
+    db.add(user); db.flush(); db.add(m.UserRoleAssignment(user_id=user.id, role="admin"))
+    audit(db, "create_org_admin", "organization", org.id, {"email": email}); _commit(db)
+    return {"user_id": user.id, "email": email, "organization_id": org.id}
+
+
+@app.patch("/api/organizations/{org_id}")
+def update_organization(org_id: int, data: dict[str, Any], db: Session = Depends(get_db)):
+    require_roles("admin")
+    org = db.get(m.Organization, org_id)
+    if not org: raise HTTPException(404, "Kurum bulunamadı")
+    if "is_active" in data: org.is_active = bool(data["is_active"])
+    if isinstance(data.get("name"), str) and len(data["name"].strip()) >= 2: org.name = data["name"].strip()
+    audit(db, "update", "organization", org.id, {k: data[k] for k in ("is_active", "name") if k in data}); _commit(db)
+    return {"id": org.id, "code": org.code, "name": org.name, "is_active": org.is_active}
+
+
 @app.get("/api/users")
 def users(db: Session = Depends(get_db)):
     require_roles("admin")
-    return [_user_out(db, x) for x in db.scalars(select(m.AppUser).order_by(m.AppUser.display_name)).all()]
+    return [_user_out(db, x) for x in db.scalars(select(m.AppUser).where(org_filter(m.AppUser.organization_id)).order_by(m.AppUser.display_name)).all()]
 
 
 @app.post("/api/users", status_code=201)
@@ -904,7 +970,7 @@ def create_user(data: AppUserCreate, db: Session = Depends(get_db)):
     email = data.email.strip().lower()
     if db.scalar(select(m.AppUser).where(m.AppUser.email == email)):
         raise HTTPException(409, "Bu e-posta ile kullanıcı zaten mevcut")
-    obj = m.AppUser(**(data.model_dump() | {"email": email, "display_name": data.display_name.strip()}))
+    obj = m.AppUser(**(data.model_dump() | {"email": email, "display_name": data.display_name.strip(), "organization_id": current_org_id()}))
     db.add(obj); db.flush(); audit(db, "create", "app_user", obj.id, {"email": email, "auth_source": obj.auth_source}); _commit(db)
     return _user_out(db, obj)
 
@@ -913,7 +979,7 @@ def create_user(data: AppUserCreate, db: Session = Depends(get_db)):
 def update_user(user_id: int, data: AppUserUpdate, db: Session = Depends(get_db)):
     require_roles("admin")
     obj = db.get(m.AppUser, user_id)
-    if not obj: raise HTTPException(404, "Kullanıcı bulunamadı")
+    if not obj or (obj.organization_id or None) != current_org_id(): raise HTTPException(404, "Kullanıcı bulunamadı")
     changes = data.model_dump(exclude_unset=True)
     if "email" in changes and changes["email"] is not None: changes["email"] = changes["email"].strip().lower()
     if changes.get("is_active") is False:
@@ -931,7 +997,7 @@ def update_user(user_id: int, data: AppUserUpdate, db: Session = Depends(get_db)
 def add_user_role(user_id: int, data: UserRoleCreate, db: Session = Depends(get_db)):
     require_roles("admin")
     user = db.get(m.AppUser, user_id)
-    if not user: raise HTTPException(404, "Kullanıcı bulunamadı")
+    if not user or (user.organization_id or None) != current_org_id(): raise HTTPException(404, "Kullanıcı bulunamadı")
     _validate_role_scope(db, data)
     payload = data.model_dump()
     duplicate = db.scalars(select(m.UserRoleAssignment).where(m.UserRoleAssignment.user_id == user_id, m.UserRoleAssignment.role == data.role)).all()
@@ -947,7 +1013,8 @@ def add_user_role(user_id: int, data: UserRoleCreate, db: Session = Depends(get_
 def delete_user_role(user_id: int, role_id: int, db: Session = Depends(get_db)):
     require_roles("admin")
     obj = db.get(m.UserRoleAssignment, role_id)
-    if not obj or obj.user_id != user_id: raise HTTPException(404, "Rol ataması bulunamadı")
+    owner = db.get(m.AppUser, user_id)
+    if not obj or obj.user_id != user_id or not owner or (owner.organization_id or None) != current_org_id(): raise HTTPException(404, "Rol ataması bulunamadı")
     if _is_last_admin_assignment(db, role_id): raise HTTPException(409, "Sistemde en az bir aktif admin rolü kalmalıdır")
     payload = _role_assignment_out(obj); db.delete(obj); audit(db, "role_remove", "app_user", user_id, payload); _commit(db)
     return {"deleted": True}
@@ -1521,7 +1588,10 @@ def update_pilot_feedback(feedback_id: int, data: PilotFeedbackUpdate, db: Sessi
 def audit_logs(entity_type: str | None = None, action: str | None = None, limit: int = 100, db: Session = Depends(get_db)):
     require_roles("admin", "quality")
     limit = min(max(limit, 1), 500)
-    stmt = select(m.AuditLog).order_by(m.AuditLog.id.desc()).limit(limit)
+    my_users = select(m.AppUser.id).where(org_filter(m.AppUser.organization_id))
+    scope = m.AuditLog.actor_user_id.in_(my_users)
+    if current_org_id() is None: scope = or_(scope, m.AuditLog.actor_user_id.is_(None))  # sistem kayıtları varsayılan kurumda görünür
+    stmt = select(m.AuditLog).where(scope).order_by(m.AuditLog.id.desc()).limit(limit)
     if entity_type: stmt = stmt.where(m.AuditLog.entity_type == entity_type)
     if action: stmt = stmt.where(m.AuditLog.action == action)
     rows = db.scalars(stmt).all()
@@ -1547,7 +1617,7 @@ def programs(
 @app.post("/api/programs", status_code=201)
 def create_program(data: ProgramCreate, db: Session = Depends(get_db)):
     require_roles("admin")
-    obj = m.Program(**data.model_dump())
+    obj = m.Program(**data.model_dump(), organization_id=current_org_id())
     db.add(obj); db.flush(); audit(db, "create", "program", obj.id, {"code": obj.code}); _commit(db)
     return _program_out(obj)
 
@@ -2836,7 +2906,7 @@ def _prepare_question_bank_import(db: Session, rows: list[dict]) -> tuple[list[d
         course_code = str(row.get("course_code") or "").strip()
         academic_year = str(row.get("academic_year") or "").strip()
         term = str(row.get("term") or "").strip()
-        program = db.scalar(select(m.Program).where(m.Program.code == program_code))
+        program = db.scalar(select(m.Program).where(m.Program.code == program_code, org_filter(m.Program.organization_id)))
         if not program:
             errors.append(f"Soru_Havuzu satır {row_no}: program bulunamadı ({program_code})")
             continue
@@ -5109,7 +5179,7 @@ async def validate_academic_workbook(file: UploadFile = File(...), db: Session =
         allowed = visible_course_ids(db)
         scope_errors = []
         for row in parsed.get("Dersler", []):
-            program = db.scalar(select(m.Program).where(m.Program.code == str(row.get("program_code") or "").strip()))
+            program = db.scalar(select(m.Program).where(m.Program.code == str(row.get("program_code") or "").strip(), org_filter(m.Program.organization_id)))
             course = None
             if program:
                 course = db.scalar(select(m.Course).where(
