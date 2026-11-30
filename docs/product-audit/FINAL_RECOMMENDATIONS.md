@@ -18,9 +18,12 @@ Sınırlar: rakip ürünler **kullanılarak test edilmedi** (yalnız kaynak tara
 | B12 Rapor Merkezi | ✅ birleşti (#18) | 17 rapor, yetkiye göre |
 | B3 çift puanlayıcı + uyum + hakem | ✅ birleşti (#19) | migration 0049, `test_687` |
 | B9 Rektörlük ve Ölçme Uzmanı rolleri + panolar | ✅ birleşti (#20) | migration 0050, `test_688` |
-| S1 akreditasyon başlatma sihirbazı | 🟡 PR #21 | `test_689` |
-| Uzlaştırma raporu (Connector katmanı) | 🟡 PR #22 | `test_690` |
-| Tasarım sistemi adım 1 (token katmanı) | 🟡 PR #23 | `test_691` |
+| S1 akreditasyon başlatma sihirbazı | ✅ birleşti (#21) | `test_689` |
+| Uzlaştırma raporu (Connector katmanı) | ✅ birleşti (#22) | `test_690` |
+| Tasarım sistemi adım 1 (token katmanı) | ✅ birleşti (#23) | `test_691` |
+| FAZ 3: AI Asistan Merkezi (Bloom, çıktı eşleme, anomali; öneri ≠ karar) | ✅ birleşti (#24) | migration 0051, `test_692` |
+| FAZ 3: Çok dillilik v1 (TR/EN motoru, çekirdek sözlük) | 🟡 PR #25 | `test_693`; derin ekranlar kısmen Türkçe |
+| FAZ 3: Çok kurumlu çalışma (kurum izolasyonu) | 🟡 PR #26 | migration 0052, `test_694` sızıntı dedektörü; sınırlar `docs/MULTI-ORGANIZATION.md` |
 | A1 nginx IP izin listesi | ⏳ kullanıcı (sunucu) | `docs/ops/NGINX-IP-ALLOWLIST.md` |
 | A2 Proliz izni, C2/B10 (OBS bağımlı) | ⏳ BT | – |
 | A3 (kalan) hız sınırı pilotta, A5 geri yükleme tatbikatı | ⏳ | – |

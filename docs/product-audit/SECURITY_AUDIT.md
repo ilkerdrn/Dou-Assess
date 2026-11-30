@@ -40,8 +40,8 @@ Giriş formu OBS şifresini API'ye gönderir (kod, MD5 özetini Proliz'e iletir 
 ### S5 — P2: Denetim kaydı uygulama düzeyinde değiştirilemez [VARSAYIM]
 `AuditLog` için veritabanı tetikleyicisi/salt-ekleme izni bulunamadı; yönetici DB erişimi olan biri kayıt silebilir. Çözüm: ayrı salt-ekleme rolü veya hash zinciri (mühürlü kayıtlarda SHA-256 zaten var).
 
-### S6 — P2: Tenant izolasyonu yok [DOĞRULANDI]
-Veri tablolarında `tenant_id` yok → bir kurulum = bir kurum. İkinci üniversite için ayrı dağıtım gerekir (bkz. `docs/commercial/ADR-multi-tenant.md`).
+### S6 — P2: Tenant izolasyonu yok [DOĞRULANDI → PR #26 ile kısmen kapatıldı]
+Denetim anında veri tablolarında kiracı ayrımı yoktu. PR #26: program kökünden kurum izolasyonu (uygulama katmanı), tüm parametresiz GET uçlarını tarayan sızıntı dedektörü testi; **sınırlar:** program kodu/öğrenci no küresel benzersiz, PostgreSQL RLS yok, ikinci kurum için ayrı OBS yok (`docs/MULTI-ORGANIZATION.md`).
 
 ### S7 — P2: Oturum jetonu depolaması [DOĞRULANDI]
 Bearer jeton `sessionStorage` (`runtime-core.js`); XSS durumunda okunabilir. Katı CSP bunu zorlaştırır. Çözüm: `HttpOnly; SameSite=Strict` çerez + CSRF jetonu.
