@@ -38,9 +38,20 @@ class AcademicUnit(Base):
     children: Mapped[list["AcademicUnit"]] = relationship(back_populates="parent")
 
 
+class Organization(Base):
+    """Kurum (kiracı). organization_id=NULL olan kayıtlar 'varsayılan kurum'a aittir; mevcut tek-kurumlu kurulumlar değişmeden çalışır."""
+    __tablename__ = "organizations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class Program(Base):
     __tablename__ = "programs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[Optional[int]] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True, index=True)
     code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     faculty: Mapped[str] = mapped_column(String(255), default="", nullable=False)
@@ -1004,6 +1015,7 @@ class AppUser(Base):
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     external_object_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     tenant_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    organization_id: Mapped[Optional[int]] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True, index=True)
     auth_source: Mapped[str] = mapped_column(String(32), default="pilot", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

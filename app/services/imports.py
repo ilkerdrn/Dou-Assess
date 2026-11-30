@@ -26,6 +26,20 @@ class ImportValidationError(Exception):
         self.errors = errors
 
 
+
+def _org_id():
+    """İçe aktarmayı yapan kullanıcının kurumu (kullanıcı bağlamı yoksa varsayılan kurum)."""
+    try:
+        from ..authz import current_org_id
+        return current_org_id()
+    except Exception:
+        return None
+
+
+def _org_filter(column):
+    org = _org_id()
+    return column.is_(None) if org is None else column == org
+
 def _rows(ws) -> list[dict[str, Any]]:
     values = list(ws.iter_rows(values_only=True))
     if not values:
@@ -344,7 +358,7 @@ def import_workbook(
     scope_errors: list[str] = []
     if allowed_course_ids is not None:
         for row in parsed["Dersler"]:
-            program = db.scalar(select(m.Program).where(m.Program.code == _text(row["program_code"])))
+            program = db.scalar(select(m.Program).where(m.Program.code == _text(row["program_code"]), _org_filter(m.Program.organization_id)))
             course = None
             if program:
                 course = db.scalar(select(m.Course).where(
@@ -369,11 +383,11 @@ def import_workbook(
     program_by_code: dict[str, m.Program] = {}
     for row in parsed["Programlar"]:
         code = _text(row["program_code"])
-        obj = db.scalar(select(m.Program).where(m.Program.code == code))
+        obj = db.scalar(select(m.Program).where(m.Program.code == code, _org_filter(m.Program.organization_id)))
         if not obj:
             if not allow_structure_updates:
                 raise ImportValidationError([f"Programlar satır {row['__row__']}: program sistemde bulunamadı"])
-            obj = m.Program(code=code, name=_text(row["program_name"]), faculty=_text(row.get("faculty")), department=_text(row.get("department")), external_source=source_system, external_id=_text(row.get("external_id")) or _text(row.get("obs_program_id")) or None)
+            obj = m.Program(organization_id=_org_id(), code=code, name=_text(row["program_name"]), faculty=_text(row.get("faculty")), department=_text(row.get("department")), external_source=source_system, external_id=_text(row.get("external_id")) or _text(row.get("obs_program_id")) or None)
             db.add(obj); db.flush(); summary["programs"] += 1
         elif allow_structure_updates:
             obj.name = _text(row["program_name"])
