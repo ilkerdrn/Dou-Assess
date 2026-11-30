@@ -83,6 +83,7 @@
           <button id="programAnalyticsNav" data-page="programanalytics"><span class="nav-icon">9</span><span><b>Program Çalışma Alanı</b><small>Çıktı · ders · değerlendirme · kanıt</small></span></button>
           <button id="studentCardsNav" data-page="studentcards"><span class="nav-icon">10</span><span><b>Öğrenci Karneleri</b><small>ÖÇ · PÇ · gelişim · PDF</small></span></button>
           <button id="reportsNav" data-page="reports"><span class="nav-icon">11</span><span><b>Rapor Merkezi</b><small>Excel · Word · PDF çıktıları</small></span></button>
+          <button id="aiAssistantNav" data-page="aiassistant"><span class="nav-icon">12</span><span><b>AI Asistan Merkezi</b><small>Bloom · çıktı eşleme · anomali</small></span></button>
         </div>
       </div>
 
@@ -668,6 +669,14 @@ Kod doğruluğu | 4
       <div id="examStudentManagerList" class="exam-student-manager-list"></div>
       <div class="exam-student-manager-footer"><div><b id="examStudentSelectedCount">0 öğrenci seçili</b><small>Yalnızca işaretli öğrenciler bu sınavın optik/PDF ve puanlama listesine dahil edilir.</small></div><div class="actions"><button id="cancelExamStudentManager" class="ghost" type="button">Vazgeç</button><button id="saveExamStudentAssignment" class="primary" type="button">Seçimi sınava kaydet</button></div></div>
     </aside>
+
+    <section id="page-aiassistant" class="page reference-workspace-page modern-admin-page">
+      <div class="card operation-hero"><div><span class="eyebrow">AI ASİSTAN MERKEZİ</span><h3>Öneri üretir, karar vermez</h3><p class="muted">Yerel kural ve istatistik tabanlı öneriler (dış servise veri gitmez). Bir öneriyi <b>kabul edene kadar hiçbir veri değişmez</b>; kabul ve ret kararları kayıt altındadır.</p></div>
+        <div class="grade-selectors"><label>Ders<select id="aiCourse"></select></label></div></div>
+      <div class="card"><div class="section-head"><div><span class="eyebrow">BLOOM</span><h3>Bloom düzeyi önerileri</h3><p class="muted">Soru metnindeki eylem ifadelerinden (açıklayınız, karşılaştırın, tasarlayınız…) bilişsel düzey önerisi.</p></div><button id="aiBloomScan" class="primary" type="button">Soruları tara</button></div><div id="aiBloomList"></div></div>
+      <div class="card"><div class="section-head"><div><span class="eyebrow">EŞLEME</span><h3>Öğrenim Çıktısı eşleme önerileri</h3><p class="muted">Çıktıya bağlanmamış soruları, soru metni ile çıktı açıklaması arasındaki ortak terimlere göre eşleştirir.</p></div><button id="aiOutcomeScan" class="primary" type="button">Soruları tara</button></div><div id="aiOutcomeList"></div></div>
+      <div class="card"><div class="section-head"><div><span class="eyebrow">ANOMALİ</span><h3>Sınav cevap örüntüsü sinyalleri</h3><p class="muted">Aynı yanlış cevapları çok soruda veren öğrenci çiftleri. <b>Suçlama değildir</b>; yalnızca insan incelemesi için sinyaldir.</p></div></div><div class="row"><label>Sınav<select id="aiExam"></select></label><button id="aiAnomalyScan" class="primary" type="button">Sinyalleri bul</button></div><div id="aiAnomalyList"></div></div>
+    </section>
 
     <section id="page-reports" class="page reference-workspace-page modern-admin-page">
       <div class="card operation-hero"><div><span class="eyebrow">RAPOR MERKEZİ</span><h3>Ne için rapor lazım? Önce amacı seçin, sonra kapsamı belirleyin</h3><p class="muted">Yetkinize uygun tüm Excel, Word ve PDF çıktıları tek yerde. Kapsam (program, ders, sınav) seçince indirme düğmesi açılır.</p></div>

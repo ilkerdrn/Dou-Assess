@@ -13,6 +13,7 @@ new MutationObserver(muts=>{muts.forEach(m=>m.addedNodes.forEach(n=>{if(n.nodeTy
 hydrateDeferredStyles(document.body);
 
 const pageMeta = {
+  aiassistant:['AI Asistan Merkezi','Bloom, çıktı eşleme ve sınav anomalisi önerileri; kabul edene kadar hiçbir veri değişmez.','Analiz'],
   reports:['Rapor Merkezi','Yetkinize uygun tüm Excel, Word ve PDF çıktıları amaca göre tek yerde.','Analiz'],
   mycourses:['Derslerim','Dersinizi seçin; sınav, soru, değerlendirme, analiz ve iyileştirme işlemlerini aynı bağlamda yönetin.','Çalışma Alanım'],
   coursestudents:['Ders Öğrencileri','Seçili dersin öğrenci kapsamını sade bir listede görüntüleyin.','Benim Çalışma Alanım'],
@@ -236,6 +237,7 @@ function showPage(name){
   const breadcrumb=document.getElementById('pageBreadcrumb');if(breadcrumb)breadcrumb.textContent=`DOU Assess / ${pageMeta[name][2]||pageMeta[name][0]}${pageMeta[name][2]&&pageMeta[name][2]!==pageMeta[name][0]?` / ${pageMeta[name][0]}`:''}`;
   if(name==='mycourses') prepareMyCourses();
   if(name==='reports') prepareReports();
+  if(name==='aiassistant') prepareAiAssistant();
   if(name==='coursestudents') prepareCourseStudents();
   if(name==='courseanalytics') prepareCourseAnalytics();
   if(name==='programanalytics') prepareProgramAnalytics();
@@ -3661,4 +3663,39 @@ document.addEventListener('click',async ev=>{
     w.data.seed_evidence_tasks=!!dlg.querySelector('[name=seed]')?.checked;
     try{const r=await api('POST','/api/compliance/wizard/start',w.data);dlg.close();toast(`Başvuru oluşturuldu · ${r.milestones} kilometre taşı, ${r.evidence_tasks} kanıt görevi.`);if(typeof prepareQuality360==='function')prepareQuality360();}catch(e){toast(e.message,'error');}
   }
+});
+
+/* AI Asistan Merkezi */
+const AI_BLOOM_TR={remember:'Hatırlama',understand:'Anlama',apply:'Uygulama',analyze:'Analiz',evaluate:'Değerlendirme',create:'Yaratma'};
+function aiCourseParam(){const c=document.querySelector('#aiCourse')?.value;return c?`course_id=${encodeURIComponent(c)}`:'';}
+async function prepareAiAssistant(){
+  try{await refreshCore();}catch(e){toast(e.message,'error');}
+  const fill=(sel,rows,label)=>{const el=document.querySelector(sel);if(!el)return;const prev=el.value;el.innerHTML=`<option value="">${label}</option>`+rows.map(r=>`<option value="${r.id}">${esc(r.label)}</option>`).join('');if(prev&&rows.some(r=>String(r.id)===prev))el.value=prev;};
+  fill('#aiCourse',(state.courses||[]).map(c=>({id:c.id,label:`${c.code} · ${c.name}`})),'Tüm yetkili dersler');
+  fill('#aiExam',(state.exams||[]).map(x=>({id:x.id,label:`${x.course_code||''} · ${x.title}`})),'Sınav seçin');
+  loadAiSuggestions('bloom','#aiBloomList');loadAiSuggestions('outcomes','#aiOutcomeList');
+}
+async function loadAiSuggestions(kind,sel){
+  const box=document.querySelector(sel);if(!box)return;
+  try{
+    const d=await api('GET',`/api/ai-assistant/suggestions?kind=${kind}&status=proposed&${aiCourseParam()}`);
+    box.innerHTML=d.items.length?d.items.map(x=>`<article class="record" data-sid="${x.id}"><div class="section-head"><div><b>${esc(x.course_code)} · ${esc(x.question_text)}</b><small>${kind==='bloom'?`Şu an: ${esc(AI_BLOOM_TR[x.current.bloom_level]||x.current.bloom_level||'—')} → Öneri: <b>${esc(AI_BLOOM_TR[x.proposed.bloom_level]||x.proposed.bloom_level)}</b>`:`Öneri: <b>${esc((x.proposed.codes||[]).join(', '))}</b>`} · güven %${Math.round(x.confidence*100)}</small><small class="muted">${esc(x.rationale)}</small></div></div><div class="row"><button type="button" class="primary small" data-ai-decide="accept">Kabul et</button><button type="button" class="ghost small" data-ai-decide="reject">Reddet</button></div></article>`).join(''):'<p class="muted">Bekleyen öneri yok. "Soruları tara" ile öneri üretin.</p>';
+  }catch(e){box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
+}
+async function aiScan(path,kindLabel,kind,sel){
+  try{const r=await api('POST',`${path}?${aiCourseParam()}`,{});toast(`${r.scanned} soru tarandı · ${r.created} yeni öneri (${kindLabel}).`);await loadAiSuggestions(kind,sel);}catch(e){toast(e.message,'error');}
+}
+document.getElementById('aiBloomScan')?.addEventListener('click',()=>aiScan('/api/ai-assistant/bloom/scan','Bloom','bloom','#aiBloomList'));
+document.getElementById('aiOutcomeScan')?.addEventListener('click',()=>aiScan('/api/ai-assistant/outcomes/scan','çıktı eşleme','outcomes','#aiOutcomeList'));
+document.getElementById('aiCourse')?.addEventListener('change',()=>{loadAiSuggestions('bloom','#aiBloomList');loadAiSuggestions('outcomes','#aiOutcomeList');});
+['#aiBloomList','#aiOutcomeList'].forEach(sel=>document.querySelector(sel)?.addEventListener('click',async ev=>{
+  const b=ev.target.closest('[data-ai-decide]');if(!b)return;const art=b.closest('[data-sid]');const decision=b.dataset.aiDecide;
+  if(decision==='accept'&&!confirm('Öneri uygulanacak; soru yeni bir sürüm olarak kaydedilir (eski hali saklanır). Onaylıyor musunuz?'))return;
+  try{await api('POST',`/api/ai-assistant/suggestions/${art.dataset.sid}/decide`,{decision,note:''});toast(decision==='accept'?'Öneri kabul edildi ve uygulandı.':'Öneri reddedildi; veri değişmedi.');await loadAiSuggestions(sel==='#aiBloomList'?'bloom':'outcomes',sel);}catch(e){toast(e.message,'error');}
+}));
+document.getElementById('aiAnomalyScan')?.addEventListener('click',async()=>{
+  const box=document.querySelector('#aiAnomalyList'),id=document.querySelector('#aiExam')?.value;if(!id){box.innerHTML='<p class="muted">Önce sınav seçin.</p>';return}
+  try{const d=await api('GET',`/api/exams/${id}/anomalies`);
+    box.innerHTML=`<p class="muted">${d.students} öğrenci · ${d.questions} çoktan seçmeli soru · en az ${d.min_identical} ortak yanlış</p><div class="alert">${esc(d.disclaimer)}</div>`+(d.pairs.length?d.pairs.map(p=>`<article class="record"><b>${esc(p.student_a)} (${esc(p.name_a)}) ↔ ${esc(p.student_b)} (${esc(p.name_b)})</b><small>${p.identical_wrong} soruda aynı yanlış cevap (ortak yanlışların %${Math.round(p.identical_rate*100)}'i) · sorular: ${p.question_numbers.join(', ')}</small></article>`).join(''):'<p class="muted">Belirgin bir örüntü bulunmadı.</p>');
+  }catch(e){box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
 });

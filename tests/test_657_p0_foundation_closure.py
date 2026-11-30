@@ -12,7 +12,7 @@ def test_release_metadata_is_canonical():
     meta = build_metadata()
     assert APP_VERSION == "6.70-production-hardening"
     assert meta["version"] == APP_VERSION
-    assert meta["schema_expected"] == EXPECTED_SCHEMA_REVISION == "0050_new_roles_executive_specialist"
+    assert meta["schema_expected"] == EXPECTED_SCHEMA_REVISION == "0051_ai_suggestions"
     assert meta["asset_version"] == "6.70-production-hardening"
 
 

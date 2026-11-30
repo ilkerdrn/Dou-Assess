@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_654_version_and_schema_contract():
     main = (ROOT / 'app/main.py').read_text(encoding='utf-8')
     assert 'APP_VERSION = "6.70-production-hardening"' in main
-    assert 'EXPECTED_SCHEMA_REVISION = "0050_new_roles_executive_specialist"' in main
+    assert 'EXPECTED_SCHEMA_REVISION = "0051_ai_suggestions"' in main
 
 
 def test_654_deployment_scripts_are_current():
@@ -14,9 +14,9 @@ def test_654_deployment_scripts_are_current():
     upgrade = (ROOT / 'Upgrade-Server.sh').read_text(encoding='utf-8')
     preflight = (ROOT / 'Preflight-Server.sh').read_text(encoding='utf-8')
     assert '6.70-production-hardening' in verify
-    assert '0050_new_roles_executive_specialist' in verify
+    assert '0051_ai_suggestions' in verify
     assert '6.70-production-hardening' in upgrade
-    assert '0050_new_roles_executive_specialist' in upgrade
+    assert '0051_ai_suggestions' in upgrade
     assert 'APP_ENV=production' in preflight
     assert 'PILOT_AUTH_ENABLED=false' in preflight
 
