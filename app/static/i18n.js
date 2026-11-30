@@ -1,6 +1,6 @@
 /* DOU Assess çok dillilik motoru: Türkçe kaynak metin -> hedef dil sözlüğü (kod değişikliği gerektirmez).
    - Kapsam: metin düğümleri ve placeholder/title/aria-label öznitelikleri; dinamik eklenen içerik MutationObserver ile çevrilir.
-   - Sözlükte olmayan metin Türkçe kalır (geri dönüş). confirm()/alert() ve sunucu hata mesajları henüz çevrilmez.
+   - Sözlükte olmayan metin Türkçe kalır (geri dönüş). confirm()/alert()/prompt() metinleri sözlükten geçer; sunucu hata mesajları toast olarak DOM'a düştüğü için çevrilir.
    - Tercih localStorage 'douLang' içinde tutulur. Sözlükler i18n-<dil>.js dosyalarında I18N.register ile eklenir. */
 (function(){
   const LS='douLang', ATTRS=['placeholder','title','aria-label'];
@@ -65,6 +65,8 @@
     coverage(){return {lang,entries:Object.keys(dict[lang]||{}).length};}
   };
   window.I18N=I18N;
+  // Tarayıcı diyalogları (confirm/alert/prompt) da seçili dile çevrilir; sözlükte yoksa Türkçe kalır.
+  ['confirm','alert','prompt'].forEach(fn=>{const orig=window[fn];if(typeof orig!=='function')return;window[fn]=function(msg,...rest){return orig.call(window,typeof msg==='string'?I18N.t(msg):msg,...rest);};});
   function start(){
     document.documentElement.lang=lang;observe();if(lang!=='tr')walk(document.body);
     document.querySelectorAll('[data-lang-switch]').forEach(b=>{b.textContent=lang==='tr'?'EN':'TR';b.setAttribute('aria-label',lang==='tr'?'Switch to English':"Türkçe'ye geç");});
