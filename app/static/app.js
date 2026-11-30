@@ -264,7 +264,7 @@ function showPage(name){
   if(name==='quality360'){prepareQuality360();setTimeout(()=>setQualityViewMode(qualityViewMode()),0);}
   if(name==='accreditation') prepareAccreditation();
   if(name==='evidence') prepareEvidence();
-  if(name==='users') prepareUsers();
+  if(name==='users'){prepareUsers();loadOrganizations();}
   if(name==='feedback') prepareFeedback();
   if(name==='security') prepareSecurity();
 }
@@ -3698,4 +3698,21 @@ document.getElementById('aiAnomalyScan')?.addEventListener('click',async()=>{
   try{const d=await api('GET',`/api/exams/${id}/anomalies`);
     box.innerHTML=`<p class="muted">${d.students} öğrenci · ${d.questions} çoktan seçmeli soru · en az ${d.min_identical} ortak yanlış</p><div class="alert">${esc(d.disclaimer)}</div>`+(d.pairs.length?d.pairs.map(p=>`<article class="record"><b>${esc(p.student_a)} (${esc(p.name_a)}) ↔ ${esc(p.student_b)} (${esc(p.name_b)})</b><small>${p.identical_wrong} soruda aynı yanlış cevap (ortak yanlışların %${Math.round(p.identical_rate*100)}'i) · sorular: ${p.question_numbers.join(', ')}</small></article>`).join(''):'<p class="muted">Belirgin bir örüntü bulunmadı.</p>');
   }catch(e){box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
+});
+
+/* Kurum yönetimi (platform yöneticisi): kurum listele/oluştur/etkin-pasif, kuruma ilk yönetici ata */
+async function loadOrganizations(){
+  const card=document.getElementById('orgCard'),box=document.getElementById('orgList');if(!card||!box)return;
+  try{
+    const rows=await api('GET','/api/organizations');card.classList.remove('hidden');
+    box.innerHTML=rows.length?`<table><thead><tr><th>Kod</th><th>Kurum</th><th>Program</th><th>Durum</th><th>İşlem</th></tr></thead><tbody>${rows.map(o=>`<tr><td>${esc(o.code)}</td><td>${esc(o.name)}</td><td>${o.programs}</td><td><span class="badge ${o.is_active?'':'warn'}">${o.is_active?'Etkin':'Pasif'}</span></td><td><button class="ghost" data-org-toggle="${o.id}" data-active="${o.is_active?1:0}">${o.is_active?'Pasife al':'Etkinleştir'}</button> <button class="ghost" data-org-admin="${o.id}">Yönetici ata</button></td></tr>`).join('')}</tbody></table>`:'<p class="muted">Henüz ek kurum yok. Mevcut veriler varsayılan kuruma aittir.</p>';
+  }catch(e){card.classList.add('hidden');}
+}
+document.getElementById('orgForm')?.addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget;try{await api('POST','/api/organizations',{code:document.getElementById('orgCode').value.trim(),name:document.getElementById('orgName').value.trim()});form.reset();toast('Kurum oluşturuldu.');await loadOrganizations();}catch(err){toast(err.message,'error');}});
+document.getElementById('orgList')?.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-org-toggle]'),a=e.target.closest('[data-org-admin]');
+  try{
+    if(t){await api('PATCH',`/api/organizations/${t.dataset.orgToggle}`,{is_active:t.dataset.active!=='1'});toast('Kurum durumu güncellendi.');await loadOrganizations();}
+    if(a){const d=await workflowForm({eyebrow:'KURUM',title:'Kurum yöneticisi ata',submitLabel:'Oluştur',fields:[{name:'email',label:'E-posta',type:'email',required:true},{name:'name',label:'Ad Soyad',required:true}]});if(!d)return;await api('POST',`/api/organizations/${a.dataset.orgAdmin}/admins`,{email:d.email.trim(),display_name:d.name.trim()});toast('Kurum yöneticisi oluşturuldu.');}
+  }catch(err){toast(err.message,'error');}
 });

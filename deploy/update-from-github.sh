@@ -29,6 +29,8 @@ echo "==> 3/5 İmajlar derleniyor (api, worker, scheduler)"
 
 echo "==> 4/5 Servisler başlatılıyor (migration otomatik çalışır)"
 "${DC[@]}" up -d
+# api yeniden oluşunca nginx eski adresi tutabilir (502); yeniden başlatarak yeni adresi çözdür
+"${DC[@]}" restart nginx >/dev/null 2>&1 || true
 
 echo "==> 5/5 Sağlık kontrolü"
 for i in $(seq 1 30); do
