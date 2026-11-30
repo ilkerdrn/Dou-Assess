@@ -2231,3 +2231,7 @@ dialog.wizard-dialog{width:min(820px,94vw)}
 .role-kpi-grid article span{font-size:12px;font-weight:700;color:var(--muted)}
 .role-kpi-grid article b{font-size:26px;line-height:1.1;color:var(--ink);font-variant-numeric:tabular-nums}
 .role-kpi-grid article small{font-size:11px;color:var(--muted)}
+
+/* Dil anahtarı */
+.login-lang{margin-left:auto;color:#fff;border-color:rgba(255,255,255,.55);background:transparent;min-height:30px;padding:4px 10px}
+[data-lang-switch]{min-width:44px;font-weight:700}
